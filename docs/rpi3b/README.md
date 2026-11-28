@@ -65,7 +65,14 @@ zusätzlich `ninja`, `cc`, glib und zlib (inkl. statischer Bibliotheken für
 
 ## Auf die SD-Karte schreiben
 
-Das schreibt **nur die SD-Karte**, nicht den Pi. Gerätenamen vorher mit
+Am einfachsten mit dem grafischen Werkzeug, das Karte und Image prüft und
+interne Laufwerke gar nicht erst anbietet ([../sd-flasher.md](../sd-flasher.md)):
+
+```sh
+tools/sd-flasher/falloutos-flasher
+```
+
+Oder von Hand. Das schreibt **nur die SD-Karte**, nicht den Pi. Gerätenamen vorher mit
 `lsblk` prüfen; ein falsches `of=` überschreibt eine andere Platte.
 
 ```sh
