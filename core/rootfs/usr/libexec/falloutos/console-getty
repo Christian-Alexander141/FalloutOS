@@ -1,0 +1,15 @@
+#!/bin/sh
+# FalloutOS core: getty on the main console with autologin of the session
+# user. Started (and restarted) by init, see /etc/inittab. Which TTY is the
+# main console comes from the detected profile.
+
+. /usr/share/falloutos/core.conf
+i=0
+while [ ! -r /run/falloutos/device.env ] && [ $i -lt 100 ]; do
+	sleep 0.1
+	i=$((i + 1))
+done
+. /run/falloutos/device.env 2>/dev/null
+
+exec /sbin/agetty --autologin "$FALLOUTOS_SESSION_USER" --noclear \
+	"${FALLOUTOS_CONSOLE:-tty1}" linux

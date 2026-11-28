@@ -1,0 +1,14 @@
+# FalloutOS core: packages every image gets, on top of the device packages.
+# One name per line. Resolved and pinned per device in devices/<codename>/packages.lock.
+
+# pmOS/Nura base system with OpenRC (no UI package: no X11, Wayland, WM)
+postmarketos-base
+postmarketos-base-openrc
+postmarketos-base-nofde
+
+# autologin getty for the session, console fonts and keymaps
+agetty
+kbd
+# XDG_RUNTIME_DIR for the session (Alpine's PAM base-session uses pam_rundir
+# if present; OpenRC user services need it)
+pam-rundir

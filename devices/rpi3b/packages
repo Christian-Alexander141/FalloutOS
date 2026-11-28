@@ -1,0 +1,8 @@
+# FalloutOS rpi3b: device packages, on top of core/packages.
+
+# Generic mainline kernel of pmOS/Nura (Linux 6.18 LTS, all BCM2837 drivers;
+# upstream device-raspberry-pi3 uses the downstream linux-rpi instead)
+linux-postmarketos-lts
+# Pi GPU firmware (bootcode.bin, start.elf, fixup.dat; non-free, required
+# by every Pi to boot) and the config.txt generator
+raspberrypi-bootloader

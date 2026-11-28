@@ -1,0 +1,65 @@
+From 55ca00484a76726b731ee1dbaec60c75bd5de909 Mon Sep 17 00:00:00 2001
+From: Alex <Christian-Alexander141@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 11:46:11 +0100
+Subject: [PATCH 3/3] ARM: dts: qcom: apq8064-htc-m7: match vendor USB PHY and
+ L4 settings
+
+Align two values with the vendor kernel (LineageOS/android_kernel_htc_m7
+@ f6eb6496), found by cross-checking the DTB against the board files:
+
+- usb_hs1_phy: program the board's ULPI tuning. msm_otg wrote 0x37 to
+  ULPI register 0x81 and 0x3c to 0x82 (phy_init_seq, board-m7.c); the
+  mainline PHY driver takes offsets from ULPI_EXT_VENDOR_SPECIFIC (0x80).
+- pm8921_l4: enable the pull-down like the vendor kernel (RPM_LDO(L4,
+  1, 1, ...)) and the other APQ8064 boards.
+
+Also correct the comment on linux,usable-memory-range: the decompressor
+only honours it for an appended DTB with the matching decompressor
+change.
+
+Not yet tested on hardware.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7.dts | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7.dts b/arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7.dts
+index 2a0166477..6b7f7acde 100644
+--- a/arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7.dts
++++ b/arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7.dts
+@@ -37,8 +37,11 @@ chosen {
+ 		 * hboot reports RAM through ATAGs, which ARM_ATAG_DTB_COMPAT
+ 		 * copies into /memory. The vendor kernel ignored them
+ 		 * (m7_fixup) and hard-coded the banks below. Clip whatever
+-		 * hboot reports, so neither the zImage decompressor nor the
+-		 * kernel use 0x80000000-0x805fffff (SMEM, boot loader, TZ).
++		 * hboot reports, so the kernel does not use
++		 * 0x80000000-0x805fffff (SMEM, boot loader, TZ). The zImage
++		 * decompressor only honours this for an appended DTB with
++		 * "ARM: decompressor: honour linux,usable-memory-range of an
++		 * appended DTB"; without it, it decompresses to 0x80008000.
+ 		 */
+ 		linux,usable-memory-range = <0x80600000 0x7fa00000>;
+ 	};
+@@ -187,6 +190,7 @@ pm8921_l4: l4 {
+ 			regulator-min-microvolt = <1800000>;
+ 			regulator-max-microvolt = <1800000>;
+ 			regulator-always-on;
++			bias-pull-down;
+ 		};
+ 
+ 		/* sdc_vdd (eMMC) */
+@@ -209,6 +213,9 @@ &sdcc1 {
+ &usb_hs1_phy {
+ 	v3p3-supply = <&pm8921_l3>;
+ 	v1p8-supply = <&pm8921_l4>;
++
++	/* Board tuning from the vendor kernel (phy_init_seq in board-m7.c) */
++	qcom,init-seq = /bits/ 8 <0x1 0x37 0x2 0x3c>;
+ };
+ 
+ /*
+-- 
+2.53.0
+

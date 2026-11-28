@@ -1,0 +1,28 @@
+From e4825eeb83ba75bf37d94dd980c8cbdd62673b10 Mon Sep 17 00:00:00 2001
+From: Alex <Christian-Alexander141@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 12:01:25 +0100
+Subject: [PATCH] dt-bindings: arm: qcom: Add HTC One (M7)
+
+Document the HTC One (M7), a phone based on the Qualcomm APQ8064T
+(Snapdragon 600).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ Documentation/devicetree/bindings/arm/qcom.yaml | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/Documentation/devicetree/bindings/arm/qcom.yaml b/Documentation/devicetree/bindings/arm/qcom.yaml
+index f1401c58a..5c5cb964c 100644
+--- a/Documentation/devicetree/bindings/arm/qcom.yaml
++++ b/Documentation/devicetree/bindings/arm/qcom.yaml
+@@ -38,6 +38,7 @@ properties:
+       - items:
+           - enum:
+               - asus,nexus7-flo
++              - htc,m7
+               - lg,nexus4-mako
+               - samsung,jflte
+               - sony,xperia-yuga
+-- 
+2.53.0
+

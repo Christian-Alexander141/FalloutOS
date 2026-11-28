@@ -1,0 +1,96 @@
+#!/bin/sh
+# FalloutOS core: detect the hardware and select its profile.
+#
+#   detect-device            print the codename of the detected device
+#   detect-device --write    also write /run/falloutos/device{,.env}
+#
+# Profiles are data, one directory per device:
+#   /usr/share/falloutos/devices/<codename>/profile.conf
+# The core knows no device by name. Matching, in this order:
+#   1. kernel command line  falloutos.device=<codename>   (manual override)
+#   2. device tree          /proc/device-tree/compatible against
+#                           FALLOUTOS_MATCH_DT of every profile; the most
+#                           specific compatible string (first entry) wins
+#   3. DMI                  /sys/class/dmi/id/{sys_vendor,product_name}
+#                           against FALLOUTOS_MATCH_DMI ("vendor:product")
+#   4. fallback             "generic"
+
+PROFILES=${FALLOUTOS_PROFILES:-/usr/share/falloutos/devices}
+RUN=${FALLOUTOS_RUN:-/run/falloutos}
+DT=${FALLOUTOS_DT:-/proc/device-tree}
+CMDLINE=${FALLOUTOS_CMDLINE:-/proc/cmdline}
+
+# profile_value FILE KEY: value of KEY from a profile, without running it
+profile_value() {
+	sed -n "s/^$2=//p" "$1" | tail -n 1 | sed 's/^"\(.*\)"$/\1/'
+}
+
+detected=
+reason=
+
+# 1. explicit override
+for arg in $(cat "$CMDLINE" 2>/dev/null); do
+	case $arg in
+	falloutos.device=*)
+		want=${arg#falloutos.device=}
+		if [ -f "$PROFILES/$want/profile.conf" ]; then
+			detected=$want
+			reason="cmdline:falloutos.device=$want"
+		fi
+		;;
+	esac
+done
+
+# 2. device tree, most specific compatible first
+if [ -z "$detected" ] && [ -r "$DT/compatible" ]; then
+	for compat in $(tr '\0' ' ' < "$DT/compatible"); do
+		for p in "$PROFILES"/*/profile.conf; do
+			[ -f "$p" ] || continue
+			for m in $(profile_value "$p" FALLOUTOS_MATCH_DT); do
+				if [ "$m" = "$compat" ]; then
+					detected=$(basename "$(dirname "$p")")
+					reason="dt:$compat"
+					break 3
+				fi
+			done
+		done
+	done
+fi
+
+# 3. DMI (x86 and other firmware-described machines)
+if [ -z "$detected" ] && [ -r /sys/class/dmi/id/product_name ]; then
+	dmi="$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null):$(cat /sys/class/dmi/id/product_name)"
+	for p in "$PROFILES"/*/profile.conf; do
+		[ -f "$p" ] || continue
+		m=$(profile_value "$p" FALLOUTOS_MATCH_DMI)
+		if [ -n "$m" ] && [ "$m" = "$dmi" ]; then
+			detected=$(basename "$(dirname "$p")")
+			reason="dmi:$dmi"
+			break
+		fi
+	done
+fi
+
+# 4. fallback
+if [ -z "$detected" ]; then
+	detected=generic
+	reason="fallback"
+fi
+
+if [ "${1:-}" = --write ]; then
+	mkdir -p "$RUN"
+	profile="$PROFILES/$detected/profile.conf"
+	{
+		echo "# written by detect-device at boot; do not edit"
+		echo "FALLOUTOS_DEVICE=$detected"
+		echo "FALLOUTOS_DETECTED_BY=\"$reason\""
+		echo "FALLOUTOS_PROFILE=$profile"
+		grep -E '^FALLOUTOS_[A-Z_]+=' "$profile" 2>/dev/null |
+			grep -vE '^FALLOUTOS_(DEVICE|DETECTED_BY|PROFILE)='
+	} > "$RUN/device.env.tmp"
+	mv "$RUN/device.env.tmp" "$RUN/device.env"
+	echo "$detected" > "$RUN/device"
+fi
+
+echo "$detected"
+echo "falloutos: device $detected ($reason)" >&2

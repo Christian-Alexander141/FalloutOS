@@ -1,0 +1,420 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""FalloutOS SD-Karten-Werkzeug: ein FalloutOS-Image auf eine SD-Karte schreiben.
+
+    tools/sd-flasher/falloutos-flasher [--image out/rpi3b/falloutos-rpi3b.img]
+
+Läuft als normaler Benutzer. Den Schreibzugriff auf die Karte vergibt
+udisks2 nach der üblichen Passwortabfrage des Desktops (polkit). Interne
+Laufwerke erscheinen gar nicht erst in der Liste; siehe flasher_core.py für
+alle Sicherheitsregeln.
+
+Test ohne Karte: --test-target DATEI bietet zusätzlich eine normale Datei
+als Ziel an.
+"""
+
+import argparse
+import sys
+import threading
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+sys.path.insert(0, str(HERE))
+
+import flasher_core as fc  # noqa: E402
+
+import gi  # noqa: E402
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+
+CSS = b"""
+.section { font-weight: bold; }
+.dim { opacity: 0.7; }
+.problem { color: #c01c28; }
+.warning { color: #9c6e03; }
+.ok { color: #26a269; }
+"""
+
+
+def friendly(err):
+    """Readable text for D-Bus/polkit errors."""
+    msg = getattr(err, "message", None) or str(err)
+    if "NotAuthorized" in msg or "Dismissed" in msg:
+        return "Kein Schreibzugriff erteilt (Passwortabfrage abgebrochen oder abgelehnt)."
+    if "Busy" in msg or "busy" in msg:
+        return "Die Karte wird noch benutzt (z. B. von einem Dateimanager). Bitte schließen und erneut versuchen."
+    return msg
+
+
+class Flasher:
+    def __init__(self, image=None, test_target=None, interactive=True):
+        self.interactive = interactive
+        self.test_target = test_target
+        self.image = None
+        self.targets = []
+        self.running = False
+        self.cancel = threading.Event()
+        self.result = None
+        self._refresh_pending = False
+        try:
+            self.udisks = fc.UDisks()
+        except Exception as e:  # no system bus / no udisks2
+            self.udisks = None
+            self.udisks_error = friendly(e)
+        self.build()
+        if image:
+            self.chooser.set_filename(str(image))
+            self.set_image(image)
+        if self.udisks:
+            self.udisks.watch(self.schedule_refresh)
+        self.refresh()
+
+    # --- layout -----------------------------------------------------------
+    def label(self, text="", css=None, wrap=False):
+        lab = Gtk.Label(label=text, xalign=0)
+        if wrap:
+            lab.set_line_wrap(True)
+            lab.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            lab.set_max_width_chars(60)
+        for c in (css or "").split():
+            lab.get_style_context().add_class(c)
+        return lab
+
+    def build(self):
+        prov = Gtk.CssProvider()
+        prov.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_border_width(18)
+        self.content = box
+
+        title = self.label("FalloutOS auf SD-Karte schreiben")
+        title.set_markup("<big><b>FalloutOS auf SD-Karte schreiben</b></big>")
+        box.pack_start(title, False, False, 0)
+        box.pack_start(self.label("Alles auf der gewählten Karte wird überschrieben.", "dim"),
+                       False, False, 0)
+
+        # 1 image
+        box.pack_start(self.label("1   Image", "section"), False, False, 6)
+        self.chooser = Gtk.FileChooserButton(title="FalloutOS-Image wählen",
+                                             action=Gtk.FileChooserAction.OPEN)
+        flt = Gtk.FileFilter()
+        flt.set_name("Disk-Images (*.img)")
+        flt.add_pattern("*.img")
+        self.chooser.add_filter(flt)
+        out = REPO / "out"
+        if out.is_dir():
+            self.chooser.set_current_folder(str(out))
+        self.chooser.connect("file-set", self.on_image)
+        box.pack_start(self.chooser, False, False, 0)
+        self.image_info = self.label("Noch kein Image gewählt.", "dim", wrap=True)
+        box.pack_start(self.image_info, False, False, 0)
+
+        # 2 card
+        box.pack_start(self.label("2   SD-Karte", "section"), False, False, 6)
+        row = Gtk.Box(spacing=6)
+        self.combo = Gtk.ComboBoxText()
+        self.combo.connect("changed", lambda *_: self.update_target_info())
+        row.pack_start(self.combo, True, True, 0)
+        refresh = Gtk.Button.new_from_icon_name("view-refresh-symbolic", Gtk.IconSize.BUTTON)
+        refresh.set_tooltip_text("Laufwerke neu einlesen")
+        refresh.connect("clicked", lambda *_: self.refresh())
+        row.pack_start(refresh, False, False, 0)
+        self.refresh_button = refresh
+        box.pack_start(row, False, False, 0)
+        self.target_info = self.label("", wrap=True)
+        box.pack_start(self.target_info, False, False, 0)
+
+        # 3 options
+        box.pack_start(self.label("3   Optionen", "section"), False, False, 6)
+        self.verify = Gtk.CheckButton(label="Nach dem Schreiben prüfen (liest die Karte zurück)")
+        self.verify.set_active(True)
+        self.eject = Gtk.CheckButton(label="Karte danach auswerfen")
+        self.eject.set_active(True)
+        box.pack_start(self.verify, False, False, 0)
+        box.pack_start(self.eject, False, False, 0)
+
+        # progress
+        self.progress = Gtk.ProgressBar(show_text=True)
+        self.progress.set_text("")
+        box.pack_start(self.progress, False, False, 10)
+        self.status = self.label("", wrap=True)
+        box.pack_start(self.status, False, False, 0)
+
+        buttons = Gtk.Box(spacing=6)
+        buttons.set_halign(Gtk.Align.END)
+        self.cancel_button = Gtk.Button(label="Abbrechen")
+        self.cancel_button.set_sensitive(False)
+        self.cancel_button.connect("clicked", self.on_cancel)
+        self.write_button = Gtk.Button(label="Schreiben")
+        self.write_button.get_style_context().add_class("destructive-action")
+        self.write_button.connect("clicked", self.on_write)
+        buttons.pack_start(self.cancel_button, False, False, 0)
+        buttons.pack_start(self.write_button, False, False, 0)
+        box.pack_end(buttons, False, False, 0)
+
+    # --- state --------------------------------------------------------------
+    def on_image(self, _):
+        self.set_image(self.chooser.get_filename())
+
+    def set_image(self, path):
+        try:
+            self.image = fc.read_image(path) if path else None
+        except ValueError as e:
+            self.image = None
+            self.image_info.set_text(str(e))
+            self.set_css(self.image_info, "problem")
+        if self.image:
+            parts = [fc.human(self.image.size)]
+            if self.image.device:
+                parts.append(f"für Gerät „{self.image.device}“")
+            if self.image.expected_sha256:
+                parts.append("Prüfsumme (.sha256) vorhanden, wird vor dem Schreiben geprüft")
+            else:
+                parts.append("keine .sha256-Datei: Image wird ungeprüft geschrieben")
+            self.image_info.set_text(" · ".join(parts))
+            self.set_css(self.image_info, "dim" if self.image.expected_sha256 else "warning")
+        self.refresh()
+
+    def set_css(self, widget, cls):
+        ctx = widget.get_style_context()
+        for c in ("dim", "problem", "warning", "ok"):
+            ctx.remove_class(c)
+        if cls:
+            ctx.add_class(cls)
+
+    def schedule_refresh(self):
+        if not self._refresh_pending and not self.running:
+            self._refresh_pending = True
+            GLib.timeout_add(400, self._do_refresh)
+
+    def _do_refresh(self):
+        self._refresh_pending = False
+        if not self.running:
+            self.refresh()
+        return False
+
+    def refresh(self):
+        size = self.image.size if self.image else 0
+        previous = self.selected().device if self.selected() else None
+        try:
+            self.targets = self.udisks.targets(size) if self.udisks else []
+        except Exception as e:
+            self.targets = []
+            self.status.set_text(f"udisks2 nicht erreichbar: {friendly(e)}")
+        if self.test_target:
+            t = fc.Target("test", "test", Path(self.test_target).name, max(size, 4 * 1024 ** 3),
+                          vendor="[Test]", model="Datei statt Karte",
+                          bus="file", test_file=self.test_target)
+            self.targets.append(t)
+        self.combo.remove_all()
+        for t in self.targets:
+            self.combo.append(t.device, t.label)
+        if self.targets:
+            ids = [t.device for t in self.targets]
+            self.combo.set_active_id(previous if previous in ids else ids[0])
+        self.update_target_info()
+
+    def selected(self):
+        i = self.combo.get_active() if hasattr(self, "combo") else -1
+        return self.targets[i] if 0 <= i < len(self.targets) else None
+
+    def update_target_info(self):
+        t = self.selected()
+        if not self.udisks and not self.test_target:
+            self.target_info.set_text(f"udisks2 nicht verfügbar: {self.udisks_error}")
+            self.set_css(self.target_info, "problem")
+        elif not t:
+            self.target_info.set_text("Keine SD-Karte gefunden. Karte einstecken – die Liste "
+                                      "aktualisiert sich von selbst. Interne Laufwerke werden "
+                                      "nie angezeigt.")
+            self.set_css(self.target_info, "dim")
+        elif t.problems:
+            self.target_info.set_text("Nicht beschreibbar: " + "; ".join(t.problems))
+            self.set_css(self.target_info, "problem")
+        elif t.warnings:
+            self.target_info.set_text("Hinweis: " + "; ".join(t.warnings))
+            self.set_css(self.target_info, "warning")
+        else:
+            self.target_info.set_text("Bereit.")
+            self.set_css(self.target_info, "ok")
+        ok = bool(self.image and t and t.usable and not self.running)
+        self.write_button.set_sensitive(ok)
+
+    # --- writing --------------------------------------------------------------
+    def window(self):
+        top = self.content.get_toplevel()
+        return top if isinstance(top, Gtk.Window) else None
+
+    def confirm(self, t):
+        large = any("wirklich eine SD-Karte" in w for w in t.warnings)
+        dlg = Gtk.MessageDialog(transient_for=self.window(), modal=True,
+                                message_type=Gtk.MessageType.WARNING,
+                                buttons=Gtk.ButtonsType.NONE,
+                                text=f"Alle Daten auf „{t.name}“ werden gelöscht")
+        lines = [f"{fc.human(t.size)} · {t.device}",
+                 f"Danach enthält die Karte nur noch {self.image.path.name}."]
+        lines += t.warnings
+        dlg.format_secondary_text("\n".join(lines))
+        dlg.add_button("Abbrechen", Gtk.ResponseType.CANCEL)
+        go = dlg.add_button("Löschen und schreiben", Gtk.ResponseType.OK)
+        go.get_style_context().add_class("destructive-action")
+        dlg.set_default_response(Gtk.ResponseType.CANCEL)
+        if large:
+            check = Gtk.CheckButton(label="Ich habe geprüft: das ist das richtige Laufwerk")
+            go.set_sensitive(False)
+            check.connect("toggled", lambda c: go.set_sensitive(c.get_active()))
+            dlg.get_message_area().pack_start(check, False, False, 0)
+            check.show()
+        resp = dlg.run()
+        dlg.destroy()
+        return resp == Gtk.ResponseType.OK
+
+    def on_write(self, _, confirmed=False):
+        self.refresh()                      # the card may have changed meanwhile
+        t = self.selected()
+        if not (self.image and t and t.usable):
+            return
+        if not confirmed and not self.confirm(t):
+            return
+        self.running = True
+        self.cancel.clear()
+        for w in (self.chooser, self.combo, self.refresh_button, self.verify, self.eject,
+                  self.write_button):
+            w.set_sensitive(False)
+        self.cancel_button.set_sensitive(True)
+        self.progress.set_fraction(0)
+        verify, eject = self.verify.get_active(), self.eject.get_active()
+        image = self.image
+
+        def work():
+            try:
+                res = fc.flash(self.udisks or fc.UDisks.files_only(), image, t, verify, eject,
+                               status=lambda s: GLib.idle_add(self.status.set_text, s),
+                               progress=lambda d, tot, r: GLib.idle_add(self.set_progress, d, tot, r),
+                               cancel=self.cancel)
+                GLib.idle_add(self.finished, True, f"Fertig: {res}. Die Karte kann in den Pi.")
+            except fc.Cancelled:
+                GLib.idle_add(self.finished, False, "Abgebrochen. Die Karte ist unvollständig "
+                              "beschrieben und muss neu beschrieben werden.")
+            except Exception as e:
+                GLib.idle_add(self.finished, False, f"Fehler: {friendly(e)}")
+        threading.Thread(target=work, daemon=True).start()
+
+    def set_progress(self, done, total, rate):
+        self.progress.set_fraction(done / total if total else 0)
+        text = f"{fc.human(done)} von {fc.human(total)}"
+        if rate:
+            left = (total - done) / rate
+            text += f" · {rate / 1e6:.1f} MB/s · noch {int(left // 60)}:{int(left % 60):02d}"
+        self.progress.set_text(text)
+        return False
+
+    def on_cancel(self, _):
+        self.cancel.set()
+        self.status.set_text("Wird abgebrochen …")
+
+    def finished(self, ok, message):
+        self.running = False
+        self.result = (ok, message)
+        for w in (self.chooser, self.combo, self.refresh_button, self.verify, self.eject):
+            w.set_sensitive(True)
+        self.cancel_button.set_sensitive(False)
+        self.status.set_text(message)
+        self.set_css(self.status, "ok" if ok else "problem")
+        if ok:
+            self.progress.set_fraction(1)
+        self.refresh()
+        if self.interactive:
+            dlg = Gtk.MessageDialog(transient_for=self.window(), modal=True,
+                                    message_type=Gtk.MessageType.INFO if ok else Gtk.MessageType.ERROR,
+                                    buttons=Gtk.ButtonsType.OK, text=message)
+            dlg.run()
+            dlg.destroy()
+        return False
+
+
+def run_gui(args):
+    win = Gtk.Window(title="FalloutOS SD-Karten-Werkzeug")
+    win.set_default_size(560, -1)
+    win.set_icon_name("media-flash")
+    fl = Flasher(args.image, args.test_target)
+    win.add(fl.content)
+
+    def on_close(*_):
+        if not fl.running:
+            Gtk.main_quit()
+            return False
+        dlg = Gtk.MessageDialog(transient_for=win, modal=True, message_type=Gtk.MessageType.QUESTION,
+                                buttons=Gtk.ButtonsType.YES_NO,
+                                text="Der Schreibvorgang läuft. Abbrechen und beenden?")
+        dlg.format_secondary_text("Die Karte ist danach unvollständig beschrieben.")
+        yes = dlg.run() == Gtk.ResponseType.YES
+        dlg.destroy()
+        if yes:
+            fl.cancel.set()
+            Gtk.main_quit()
+        return True
+    win.connect("delete-event", on_close)
+    win.show_all()
+    Gtk.main()
+
+
+def run_selftest(args):
+    """Offscreen: render, write to the test target without dialogs, screenshot."""
+    off = Gtk.OffscreenWindow()
+    off.set_default_size(560, -1)
+    fl = Flasher(args.image, args.test_target, interactive=False)
+    off.add(fl.content)
+    off.show_all()
+
+    def shot(path):
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+        off.get_pixbuf().savev(path, "png", [], [])
+
+    shot(args.selftest.replace(".png", "-start.png"))
+    test = [i for i, t in enumerate(fl.targets) if t.test_file]
+    if not test:
+        print("selftest: no test target")
+        return 1
+    fl.combo.set_active(test[0])
+    fl.on_write(None, confirmed=True)
+    t0 = time.monotonic()
+    while fl.result is None and time.monotonic() - t0 < 600:
+        Gtk.main_iteration_do(False)
+        time.sleep(0.01)
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < 1:      # let GTK finish state transitions
+        Gtk.main_iteration_do(False)
+        time.sleep(0.01)
+    shot(args.selftest)
+    ui = {"write": fl.write_button.get_sensitive(), "cancel": fl.cancel_button.get_sensitive(),
+          "combo": fl.combo.get_sensitive(), "progress": round(fl.progress.get_fraction(), 3)}
+    print("selftest:", fl.result, ui)
+    ok = fl.result and fl.result[0] and ui == {"write": True, "cancel": False,
+                                               "combo": True, "progress": 1.0}
+    return 0 if ok else 1
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--image", type=Path, default=fc.newest_image(REPO),
+                    help="Image (Standard: das neueste out/*/falloutos-*.img)")
+    ap.add_argument("--test-target", help="zusätzlich eine Datei als Ziel anbieten (Test ohne Karte)")
+    ap.add_argument("--selftest", metavar="PNG", help=argparse.SUPPRESS)
+    args = ap.parse_args()
+    if args.selftest:
+        return run_selftest(args)
+    run_gui(args)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

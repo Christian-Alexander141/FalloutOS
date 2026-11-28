@@ -1,0 +1,41 @@
+#!/bin/sh
+# FalloutOS rpi3b: boot-deploy hook (runs on every kernel/initramfs update,
+# during the image build and on the device).
+#
+# The Pi firmware loads a raw arm64 Image; linux-postmarketos-lts ships an
+# EFI zboot image (/boot/vmlinuz: PE header, "zimg", compressed payload).
+# Extract the payload to /boot/falloutos-Image and put the mainline device
+# tree where the firmware looks for it (boot partition root).
+set -eu
+
+src=/boot/vmlinuz
+dst=/boot/falloutos-Image
+dtb=bcm2837-rpi-3-b.dtb
+
+u32() { od -An -tu4 -j "$2" -N4 "$1" | tr -d ' '; }
+
+if [ "$(dd if="$src" bs=1 skip=4 count=4 2>/dev/null)" = zimg ]; then
+	off=$(u32 "$src" 8)
+	size=$(u32 "$src" 12)
+	comp=$(dd if="$src" bs=1 skip=24 count=8 2>/dev/null | tr -d '\000')
+	case $comp in
+	gzip) dec="gzip -dc" ;;
+	zstd) dec="zstd -dcq" ;;
+	xz) dec="xz -dc" ;;
+	lz4) dec="lz4 -dc" ;;
+	*) echo "falloutos: unknown zboot compression '$comp'" >&2; exit 1 ;;
+	esac
+	tail -c +"$((off + 1))" "$src" | head -c "$size" | $dec > "$dst.tmp"
+else
+	cp "$src" "$dst.tmp"
+fi
+
+# arm64 Image header: magic "ARM\x64" at offset 0x38
+if [ "$(dd if="$dst.tmp" bs=1 skip=56 count=3 2>/dev/null)" != ARM ]; then
+	rm -f "$dst.tmp"
+	echo "falloutos: $dst is not an arm64 Image" >&2
+	exit 1
+fi
+mv "$dst.tmp" "$dst"
+cp "/boot/dtbs/broadcom/$dtb" "/boot/$dtb"
+echo "==> falloutos: $dst ($(wc -c < "$dst") bytes) and /boot/$dtb"

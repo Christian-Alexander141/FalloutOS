@@ -1,0 +1,151 @@
+From d44b3fa45baa91bb5051fa91d9524af7ac7ad691 Mon Sep 17 00:00:00 2001
+From: Alex <Christian-Alexander141@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 11:45:57 +0100
+Subject: [PATCH 2/3] ARM: decompressor: honour linux,usable-memory-range of an
+ appended DTB
+
+With CONFIG_AUTO_ZRELADDR the decompressor derives the start of RAM by
+masking the PC with 0xf8000000 and validates the result against the DTB
+with fdt_check_mem_start(). The validation is skipped when a DTB is
+appended to the zImage, because ATAGs may still replace its memory
+nodes.
+
+HTC hboot on APQ8064 (HTC One M7) passes no DTB and loads the zImage to
+0x80608000. RAM from 0x80000000 to 0x805fffff holds SMEM, boot loader
+and TrustZone data. The masked PC is 0x80000000, so the kernel was
+decompressed to 0x80008000, its page tables to 0x80004000, and the
+ATAG list at 0x80600100 was overwritten.
+
+An appended DTB that sets linux,usable-memory-range states the limit
+explicitly, and that limit holds whatever the ATAGs report. Validate
+against such a DTB; appended DTBs without the property keep the
+current behaviour.
+
+The early stack lies past _edata, on top of the appended DTB, so move
+it past the DTB before calling fdt_check_mem_start(), as is already
+done before atags_to_fdt(). restart sets the stack up again.
+
+Found by emulating the hboot handoff in QEMU (canary pattern in
+0x80000000-0x805fffff); not yet tested on hardware.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../arm/boot/compressed/fdt_check_mem_start.c | 12 ++++-
+ arch/arm/boot/compressed/head.S               | 46 +++++++++++++------
+ arch/arm/boot/compressed/misc.h               |  3 +-
+ 3 files changed, 44 insertions(+), 17 deletions(-)
+
+diff --git a/arch/arm/boot/compressed/fdt_check_mem_start.c b/arch/arm/boot/compressed/fdt_check_mem_start.c
+index aa856567f..4bbc0a4fb 100644
+--- a/arch/arm/boot/compressed/fdt_check_mem_start.c
++++ b/arch/arm/boot/compressed/fdt_check_mem_start.c
+@@ -59,9 +59,16 @@ static uint64_t get_val(const fdt32_t *cells, uint32_t ncells)
+  * used if it yields a valid address, unless the "linux,usable-memory-range"
+  * property is present.
+  *
++ * An appended DTB (@appended != 0) is only used when it carries
++ * "linux,usable-memory-range": its memory nodes may still be replaced by
++ * ATAGs, but an explicit limit set by its author is valid either way.  This
++ * keeps boot loaders that load the zImage just above reserved memory at the
++ * start of RAM (e.g. HTC hboot on APQ8064) from having the kernel
++ * decompressed into that reserved memory.
++ *
+  * Return value: start address of physical memory to use
+  */
+-uint32_t fdt_check_mem_start(uint32_t mem_start, const void *fdt)
++uint32_t fdt_check_mem_start(uint32_t mem_start, const void *fdt, int appended)
+ {
+ 	uint32_t addr_cells, size_cells, usable_base, base;
+ 	uint32_t fdt_mem_start = 0xffffffff;
+@@ -89,6 +96,9 @@ uint32_t fdt_check_mem_start(uint32_t mem_start, const void *fdt)
+ 	 */
+ 	usable = get_prop(fdt, "/chosen", "linux,usable-memory-range",
+ 			  (addr_cells + size_cells) * sizeof(fdt32_t));
++	if (appended && !usable)
++		return mem_start;
++
+ 	if (usable) {
+ 		size = get_val(usable + addr_cells, size_cells);
+ 		if (!size)
+diff --git a/arch/arm/boot/compressed/head.S b/arch/arm/boot/compressed/head.S
+index 9f406e9c0..a810076cd 100644
+--- a/arch/arm/boot/compressed/head.S
++++ b/arch/arm/boot/compressed/head.S
+@@ -280,20 +280,8 @@ not_angel:
+ 		and	r0, r0, #0xf8000000
+ #ifdef CONFIG_USE_OF
+ 		adr	r1, LC1
+-#ifdef CONFIG_ARM_APPENDED_DTB
+-		/*
+-		 * Look for an appended DTB.  If found, we cannot use it to
+-		 * validate the calculated start of physical memory, as its
+-		 * memory nodes may need to be augmented by ATAGS stored at
+-		 * an offset from the same start of physical memory.
+-		 */
+-		ldr	r2, [r1, #4]	@ get &_edata
+-		add	r2, r2, r1	@ relocate it
+-		ldr	r2, [r2]	@ get DTB signature
+-		ldr	r3, =OF_DT_MAGIC
+-		cmp	r2, r3		@ do we have a DTB there?
+-		beq	1f		@ if yes, skip validation
+-#endif /* CONFIG_ARM_APPENDED_DTB */
++		ldr	r3, [r1, #4]	@ get &_edata
++		add	r3, r3, r1	@ relocate it
+ 
+ 		/*
+ 		 * Make sure we have some stack before calling C code.
+@@ -305,8 +293,36 @@ not_angel:
+ 
+ 		/* Validate calculated start against passed DTB */
+ 		mov	r1, r8
+-		bl	fdt_check_mem_start
++		mov	r2, #0
++#ifdef CONFIG_ARM_APPENDED_DTB
++		/*
++		 * Look for an appended DTB.  Its memory nodes may still need
++		 * to be augmented by ATAGS stored at an offset from the same
++		 * start of physical memory, so fdt_check_mem_start() only
++		 * uses it when it limits memory explicitly through
++		 * "linux,usable-memory-range".
++		 */
++		ldr	r2, [r3]	@ get DTB signature
++		ldr	ip, =OF_DT_MAGIC
++		cmp	r2, ip		@ do we have a DTB there?
++		mov	r2, #0
++		bne	1f
++
++		/*
++		 * The stack lies past _edata, i.e. on top of the appended
++		 * DTB.  Move it past the DTB before calling C code; restart
++		 * sets it up again.
++		 */
++		ldr	r2, [r3, #4]	@ get DTB size
++		be32tocpu r2, ip
++		add	r2, r2, #7	@ preserve 64-bit alignment
++		bic	r2, r2, #7
++		add	sp, sp, r2
++		mov	r1, r3		@ validate against the appended DTB
++		mov	r2, #1
+ 1:
++#endif /* CONFIG_ARM_APPENDED_DTB */
++		bl	fdt_check_mem_start
+ #endif /* CONFIG_USE_OF */
+ 		/* Determine final kernel image address. */
+ 		add	r4, r0, #TEXT_OFFSET
+diff --git a/arch/arm/boot/compressed/misc.h b/arch/arm/boot/compressed/misc.h
+index 8c73940b5..133563609 100644
+--- a/arch/arm/boot/compressed/misc.h
++++ b/arch/arm/boot/compressed/misc.h
+@@ -12,7 +12,8 @@ decompress_kernel(unsigned long output_start, unsigned long free_mem_ptr_p,
+ 		  unsigned long free_mem_ptr_end_p, int arch_id);
+ void __fortify_panic(const u8 reason, size_t avail, size_t size);
+ int atags_to_fdt(void *atag_list, void *fdt, int total_space);
+-uint32_t fdt_check_mem_start(uint32_t mem_start, const void *fdt);
++uint32_t fdt_check_mem_start(uint32_t mem_start, const void *fdt,
++			     int appended);
+ int do_decompress(u8 *input, int len, u8 *output, void (*error)(char *x));
+ 
+ extern char input_data[];
+-- 
+2.53.0
+

@@ -1,0 +1,23 @@
+# Reference: <https://postmarketos.org/deviceinfo>
+# FalloutOS rpi3b: based on pmaports device/downstream/device-raspberry-pi3
+# (deviceinfo, pmaports 3156402c), switched to the mainline kernel and its
+# device tree.
+
+deviceinfo_format_version="0"
+deviceinfo_name="Raspberry Pi 3 Model B (FalloutOS, mainline)"
+deviceinfo_manufacturer="Raspberry Pi"
+deviceinfo_codename="falloutos-rpi3b"
+deviceinfo_year="2016"
+deviceinfo_arch="aarch64"
+deviceinfo_disable_dhcpd="true"
+
+# Device related
+deviceinfo_drm="true"
+deviceinfo_chassis="embedded"
+deviceinfo_external_storage="true"
+
+# Bootloader related
+deviceinfo_boot_filesystem="fat32"
+deviceinfo_partition_type="msdos"
+deviceinfo_generate_cmdline_txt="true"
+deviceinfo_dtb="broadcom/bcm2837-rpi-3-b"
