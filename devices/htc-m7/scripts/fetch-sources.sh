@@ -1,33 +1,16 @@
 #!/bin/sh
 # Fetch and verify every pinned input from sources.lock into $WORK.
 #
-#   scripts/fetch-sources.sh             # sources + busybox
-#   scripts/fetch-sources.sh toolchain   # additionally the cross compiler
+#   devices/htc-m7/scripts/fetch-sources.sh             # sources + busybox
+#   devices/htc-m7/scripts/fetch-sources.sh toolchain   # plus the cross compiler
 #
 # Nothing here executes downloaded code: archives are only verified and
 # unpacked. The toolchain is fetched only when asked for explicitly.
 
-. "$(dirname "$0")/lib.sh"
+DEVICE=htc-m7
+. "$(dirname "$0")/../../../scripts/lib.sh"
+. "$(dirname "$0")/env.sh"
 need git curl gpg sha256sum sha512sum ar tar xz
-
-# git_at DIR URL COMMIT [SPARSE_PATH...]: checkout of exactly COMMIT
-git_at() {
-	dir=$1 url=$2 commit=$3
-	shift 3
-	if [ ! -d "$dir/.git" ]; then
-		git init -q "$dir"
-		git -C "$dir" remote add origin "$url"
-	fi
-	if [ $# -gt 0 ]; then
-		git -C "$dir" sparse-checkout set --no-cone "$@"
-	fi
-	if ! git -C "$dir" cat-file -e "$commit^{commit}" 2>/dev/null; then
-		msg "fetching $url @ $commit"
-		git -C "$dir" fetch -q --depth 1 --filter=blob:none origin "$commit"
-	fi
-	git -C "$dir" checkout -q --detach "$commit"
-	[ "$(git -C "$dir" rev-parse HEAD)" = "$commit" ] || die "$dir not at $commit"
-}
 
 git_at "$PMAPORTS" "$PMAPORTS_URL" "$PMAPORTS_COMMIT" \
 	"/$KERNEL_BASE_CONFIG" \

@@ -6,113 +6,116 @@
 
 ## English
 
-FalloutOS is a minimal, shell-based operating system for older smartphones,
-based on postmarketOS (renamed **Nura** in September 2026). No X11, no
-Wayland, no window manager: boot loader → Linux kernel → display → Linux TTY →
-shell.
+FalloutOS is a minimal, shell-based operating system for older smartphones
+and small boards, based on postmarketOS (renamed **Nura** in September 2026).
+No X11, no Wayland, no window manager: boot loader → Linux kernel → display →
+Linux TTY → FalloutOS session.
 
-### First device: HTC One M7 (`htc-m7`)
+One **core** (`core/`) is identical on every device: it detects the hardware
+at boot from the device tree, loads the matching hardware profile and starts
+the session on the main console (autologin; `fallout-ui` if installed,
+otherwise a shell). Each device only adds hardware configuration under
+`devices/<codename>/`. Details: [docs/architektur.md](docs/architektur.md)
+(German).
 
-The existing postmarketOS port (vendor kernel 3.4.10) is archived and never
-got the display working without Android userspace. FalloutOS moves the M7 to
-the mainline **Linux 7.2** kernel (`apq8064-mainline` fork, already used by
-Nura for the Nexus 7 2013 and Galaxy S4) with a new device tree.
+### Devices
 
-| Milestone | Goal | Status |
-|---|---|---|
-| 1a | Kernel boots, shell over USB, read missing hardware data | prepared, kernel not compiled yet |
-| 1b | TTY on the display (`simple-framebuffer`) | waiting for 1a data |
-| 1c | Own DRM panel driver and backlight | planned |
-| 2 | Touchscreen + on-screen keyboard | planned |
-| 3 | WLAN (BCM4335 via `brcmfmac`) | planned |
+| Device | Codename | State | Tested on hardware |
+|---|---|---|---|
+| Raspberry Pi 3 Model B | `rpi3b` | SD card image: pmOS/Nura edge, mainline Linux 6.18 LTS, bit-for-bit reproducible, boots in QEMU `raspi3b` (19/19 checks) | no |
+| HTC One (M7) | `htc-m7` | stage 1 bring-up: mainline Linux 7.2 with a new device tree, boot.img; hboot handoff and userspace tested in QEMU, device tree cross-checked against the vendor kernel | no |
 
-**Nothing has been tested on hardware yet.** Built and verified so far: the
-device tree (compiles without own warnings), kernel config, a bit-for-bit
-reproducible initramfs, the boot image packer and the pmaports patches (apply
-cleanly). The kernel itself still needs the cross compiler, which is
-downloaded and signature-checked but not yet unpacked and run.
+The Pi is the safe test device (everything lives on the SD card). The M7 work
+found and fixed a kernel decompressor bug that would have put the kernel into
+the phone's TrustZone/SMEM memory ([docs/htc-m7/07-offline-tests.md](docs/htc-m7/07-offline-tests.md)).
+
+### Build and test
+
+```sh
+scripts/fetch-tools.sh     # once: signing keys, apk.static, QEMU (all verified)
+scripts/build.sh           # all devices (or: scripts/build.sh rpi3b)
+scripts/test.sh            # offline tests: core, htc-m7, rpi3b (~3 min)
+```
+
+No root needed: the pmOS rootfs is built in a user namespace, foreign
+architecture package scripts run through that namespace's own binfmt_misc with
+a static QEMU. Results go to `out/<codename>/`, sources, caches and tools to
+`work/` (both ignored by git). Every input is pinned in `sources.lock`,
+`devices/*/sources.lock` or `devices/*/packages.lock`.
+
+Write the Pi image to an SD card: [docs/rpi3b/README.md](docs/rpi3b/README.md).
+Test the M7 in RAM only, without writing anything:
+`fastboot boot out/htc-m7/boot-htc-m7-stage1.img`; read
+[docs/htc-m7/06-testplan.md](docs/htc-m7/06-testplan.md) first.
 
 ### Layout
 
 | Path | Content |
 |---|---|
-| `docs/htc-m7/` | inventory, failure analysis, hardware, kernel strategy, build, test plan (German) |
-| `kernel/patches/` | device tree patch against `apq8064-mainline/linux@9e451475` |
-| `kernel/config/` | config fragment on top of the pmaports kernel config |
-| `pmaports/patches/` | patches for Nura pmaports (kernel package fix, mainline `device-htc-m7`) |
-| `initramfs/` | stage-1 `/init` and read-only hardware probe |
-| `scripts/` | fetch/verify and build scripts, boot image and cpio writers |
-| `sources.lock` | every pinned input with commit hash or checksum |
-
-### Build
-
-```sh
-scripts/build.sh    # fetch + verify, kernel with built-in initramfs, boot.img
-```
-
-Results go to `out/`, sources and toolchain to `work/` (both ignored by git).
-No root needed. Details: [docs/htc-m7/05-build.md](docs/htc-m7/05-build.md).
-
-Test on the phone in RAM only, without writing anything:
-`fastboot boot out/boot-htc-m7-stage1.img`. See
-[docs/htc-m7/06-testplan.md](docs/htc-m7/06-testplan.md) before flashing.
+| `core/` | FalloutOS core: packages, rootfs files, setup, hardware detection, session, tests |
+| `devices/rpi3b/` | Raspberry Pi 3B: device config, profile, packages + lock, boot files, QEMU test |
+| `devices/htc-m7/` | HTC One M7: kernel patches and config, stage-1 initramfs, pmaports patches, build scripts, offline tests |
+| `scripts/` | device-independent tools: build/test entry points, rootless pmOS image builder, package lock, boot image and cpio writers |
+| `docs/` | architecture, per-device documentation (German) |
+| `sources.lock` | pinned inputs shared by all devices |
 
 ---
 
 ## Deutsch
 
 FalloutOS ist ein minimales, shell-basiertes Betriebssystem für ältere
-Smartphones auf Basis von postmarketOS (seit September 2026 **Nura**). Kein
-X11, kein Wayland, kein Window Manager: Bootloader → Linux-Kernel → Display →
-Linux-TTY → Shell.
+Smartphones und kleine Boards auf Basis von postmarketOS (seit September 2026
+**Nura**). Kein X11, kein Wayland, kein Window Manager: Bootloader →
+Linux-Kernel → Display → Linux-TTY → FalloutOS-Session.
 
-### Erstes Gerät: HTC One M7 (`htc-m7`)
+Ein **Core** (`core/`) ist auf jedem Gerät identisch: Er erkennt die Hardware
+beim Booten über den Device Tree, lädt das passende Hardwareprofil und startet
+die Session auf der Hauptkonsole (Autologin; `fallout-ui`, falls installiert,
+sonst eine Shell). Jedes Gerät bringt unter `devices/<codename>/` nur seine
+Hardwarekonfiguration mit. Details: [docs/architektur.md](docs/architektur.md).
 
-Der bisherige postmarketOS-Port (Vendor-Kernel 3.4.10) ist archiviert und hat
-das Display ohne Android-Userspace nie zum Laufen gebracht. FalloutOS stellt das
-M7 auf den Mainline-Kernel **Linux 7.2** um (`apq8064-mainline`-Fork, den Nura
-bereits für Nexus 7 2013 und Galaxy S4 nutzt), mit einem neuen Device Tree.
+### Geräte
 
-| Meilenstein | Ziel | Status |
-|---|---|---|
-| 1a | Kernel bootet, Shell über USB, fehlende Hardwaredaten auslesen | vorbereitet, Kernel noch nicht kompiliert |
-| 1b | TTY auf dem Display (`simple-framebuffer`) | wartet auf Daten aus 1a |
-| 1c | Eigener DRM-Panel-Treiber und Hintergrundbeleuchtung | geplant |
-| 2 | Touchscreen + Bildschirmtastatur | geplant |
-| 3 | WLAN (BCM4335 über `brcmfmac`) | geplant |
+| Gerät | Codename | Stand | Auf Hardware getestet |
+|---|---|---|---|
+| Raspberry Pi 3 Model B | `rpi3b` | SD-Karten-Image: pmOS/Nura edge, Mainline-Linux 6.18 LTS, bitidentisch reproduzierbar, bootet in QEMU `raspi3b` (19/19 Prüfungen) | nein |
+| HTC One (M7) | `htc-m7` | Stufe 1: Mainline-Linux 7.2 mit neuem Device Tree, boot.img; hboot-Übergabe und Userspace in QEMU getestet, Device Tree gegen den HTC-Kernel abgeglichen | nein |
 
-**Auf Hardware ist noch nichts getestet.** Gebaut und geprüft sind bisher: der
-Device Tree (kompiliert ohne eigene Warnungen), die Kernel-Config, ein
-bitidentisch reproduzierbares initramfs, der Boot-Image-Packer und die
-pmaports-Patches (lassen sich sauber anwenden). Für den Kernel selbst fehlt noch
-der Cross-Compiler: heruntergeladen und signaturgeprüft, aber noch nicht
-entpackt und ausgeführt.
+Der Pi ist das gefahrlose Testgerät (alles liegt auf der SD-Karte). Beim M7
+wurde ein Fehler im Kernel-Decompressor gefunden und behoben, der den Kernel in
+den TrustZone/SMEM-Speicher des Telefons entpackt hätte
+([docs/htc-m7/07-offline-tests.md](docs/htc-m7/07-offline-tests.md)).
+
+### Bauen und testen
+
+```sh
+scripts/fetch-tools.sh     # einmal: Schlüssel, apk.static, QEMU (alles geprüft)
+scripts/build.sh           # alle Geräte (oder: scripts/build.sh rpi3b)
+scripts/test.sh            # Offline-Tests: core, htc-m7, rpi3b (~3 min)
+```
+
+Kein Root nötig: Das pmOS-Rootfs entsteht in einem User-Namespace, Paket-
+Skripte der Zielarchitektur laufen über eine eigene binfmt_misc-Instanz mit
+einem statischen QEMU. Ergebnisse landen in `out/<codename>/`, Quellen, Caches
+und Werkzeuge in `work/` (beide von git ignoriert). Jede Eingabe ist in
+`sources.lock`, `devices/*/sources.lock` oder `devices/*/packages.lock`
+gepinnt.
+
+Pi-Image auf eine SD-Karte schreiben: [docs/rpi3b/README.md](docs/rpi3b/README.md).
+M7 nur im RAM testen, ohne etwas zu schreiben:
+`fastboot boot out/htc-m7/boot-htc-m7-stage1.img`; vorher
+[docs/htc-m7/06-testplan.md](docs/htc-m7/06-testplan.md) lesen.
 
 ### Aufbau
 
 | Pfad | Inhalt |
 |---|---|
-| `docs/htc-m7/` | Bestandsaufnahme, Fehleranalyse, Hardware, Kernelstrategie, Build, Testplan |
-| `kernel/patches/` | Device-Tree-Patch gegen `apq8064-mainline/linux@9e451475` |
-| `kernel/config/` | Config-Fragment über der pmaports-Kernel-Config |
-| `pmaports/patches/` | Patches für Nura-pmaports (Fix des Kernelpakets, Mainline-`device-htc-m7`) |
-| `initramfs/` | `/init` für Stufe 1 und Hardware-Probe (nur lesend) |
-| `scripts/` | Skripte zum Laden/Prüfen und Bauen, Boot-Image- und cpio-Writer |
-| `sources.lock` | alle gepinnten Eingaben mit Commit-Hash oder Prüfsumme |
-
-### Build
-
-```sh
-scripts/build.sh    # laden + prüfen, Kernel mit eingebettetem initramfs, boot.img
-```
-
-Ergebnisse landen in `out/`, Quellen und Toolchain in `work/` (beide von git
-ignoriert). Kein Root nötig. Details:
-[docs/htc-m7/05-build.md](docs/htc-m7/05-build.md).
-
-Test auf dem Telefon nur im RAM, ohne etwas zu schreiben:
-`fastboot boot out/boot-htc-m7-stage1.img`. Vor jedem Flashen
-[docs/htc-m7/06-testplan.md](docs/htc-m7/06-testplan.md) lesen.
+| `core/` | FalloutOS-Core: Pakete, Rootfs-Dateien, Einrichtung, Geräteerkennung, Session, Tests |
+| `devices/rpi3b/` | Raspberry Pi 3B: Gerätekonfiguration, Profil, Pakete + Lock, Boot-Dateien, QEMU-Test |
+| `devices/htc-m7/` | HTC One M7: Kernel-Patches und -Config, Stufe-1-initramfs, pmaports-Patches, Build-Skripte, Offline-Tests |
+| `scripts/` | gerätunabhängige Werkzeuge: Build-/Test-Einstieg, pmOS-Image-Builder ohne Root, Paket-Lock, Boot-Image- und cpio-Writer |
+| `docs/` | Architektur, Dokumentation je Gerät |
+| `sources.lock` | gemeinsame gepinnte Eingaben |
 
 ---
 

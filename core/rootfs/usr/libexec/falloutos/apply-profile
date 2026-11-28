@@ -1,0 +1,25 @@
+#!/bin/sh
+# FalloutOS core: apply the console settings of the detected profile.
+# Reads /run/falloutos/device.env (see detect-device). Every setting is
+# optional; an empty value keeps the kernel/pmOS default.
+
+RUN=${FALLOUTOS_RUN:-/run/falloutos}
+[ -r "$RUN/device.env" ] || exit 0
+. "$RUN/device.env"
+
+tty=/dev/${FALLOUTOS_CONSOLE:-tty1}
+
+if [ -n "${FALLOUTOS_FBCON_ROTATE:-}" ] && [ -w /sys/class/graphics/fbcon/rotate_all ]; then
+	echo "$FALLOUTOS_FBCON_ROTATE" > /sys/class/graphics/fbcon/rotate_all
+fi
+
+if [ -n "${FALLOUTOS_CONSOLE_FONT:-}" ] && command -v setfont >/dev/null; then
+	setfont -C "$tty" "$FALLOUTOS_CONSOLE_FONT" 2>/dev/null ||
+		echo "falloutos: font $FALLOUTOS_CONSOLE_FONT not available" >&2
+fi
+
+if [ -n "${FALLOUTOS_KEYMAP:-}" ] && command -v loadkeys >/dev/null; then
+	loadkeys "$FALLOUTOS_KEYMAP" < "$tty" 2>/dev/null ||
+		echo "falloutos: keymap $FALLOUTOS_KEYMAP not available" >&2
+fi
+exit 0

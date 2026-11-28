@@ -1,0 +1,23 @@
+# FalloutOS rpi3b: Raspberry Pi firmware settings.
+# config.txt (from raspberrypi-bootloader, overwritten on upgrade) includes
+# this file last, so the settings here take precedence.
+
+# Mainline kernel as raw arm64 Image (the firmware cannot start the EFI
+# zboot vmlinuz); written by the boot-deploy hook 50-falloutos-rpi3b-kernel.
+kernel=falloutos-Image
+
+# Mainline device tree; the firmware would otherwise look for the
+# downstream bcm2710-rpi-3-b.dtb. No dtoverlay/dtparam lines: those target
+# the downstream device tree.
+device_tree=bcm2837-rpi-3-b.dtb
+
+# Serial console on GPIO 14/15 (mini UART, ttyS1 under mainline). This
+# fixes the core clock at 250 MHz, which the mini UART needs.
+enable_uart=1
+
+# Plain text console: no splash, no overscan borders, little GPU memory
+# (mainline vc4 takes its buffers from the kernel's CMA).
+disable_splash=1
+disable_overscan=1
+gpu_mem=64
+boot_delay=0

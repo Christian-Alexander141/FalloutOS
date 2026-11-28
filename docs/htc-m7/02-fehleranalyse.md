@@ -88,11 +88,25 @@ berücksichtigt:
    `0x80008000`, also in SMEM, und Lücken mit Firmware/TZ-Daten würden als RAM
    genutzt. Beides führt typischerweise zu sofortigen Resets (XPU-Verletzung).
    Gegenmaßnahme: `/chosen/linux,usable-memory-range = <0x80600000 0x7fa00000>`.
-   Die Eigenschaft wertet sowohl der Decompressor
-   (`arch/arm/boot/compressed/fdt_check_mem_start.c`) als auch der Kernel
-   (`drivers/of/fdt.c`, `early_init_dt_check_for_usable_mem_range`) aus, und
-   `atags_to_fdt` überschreibt sie nicht. Zusätzlich sind die Lücken als
-   `no-map` reserviert.
+   Der Kernel wertet die Eigenschaft aus (`drivers/of/fdt.c`,
+   `early_init_dt_check_for_usable_mem_range`), und `atags_to_fdt`
+   überschreibt sie nicht. Zusätzlich sind die Lücken als `no-map` reserviert.
+
+   **Korrektur (2026-11-28):** Der Decompressor wertet sie bei einem
+   *angehängten* DTB nicht aus. `head.S` überspringt
+   `fdt_check_mem_start()`, sobald hinter dem zImage ein DTB liegt, und
+   nimmt einfach `pc & 0xf8000000` = `0x80000000`. Die Emulation der
+   hboot-Übergabe in QEMU hat das bestätigt: Kernel bei `0x80008000`,
+   Seitentabellen bei `0x80004000`, 1532 von 1536 Seiten im Bereich
+   `0x80000000–0x805fffff` überschrieben, ATAG-Liste zerstört. Behoben mit
+   Kernel-Patch `0002-ARM-decompressor-honour-linux-usable-memory-range-of`:
+   Der Decompressor prüft jetzt auch einen angehängten DTB, sofern dieser
+   `linux,usable-memory-range` setzt, und legt dafür den Stack hinter den DTB
+   (der frühe Stack liegt sonst auf dem DTB). Für Boards ohne die Eigenschaft
+   ändert sich nichts. Mit dem Patch: Kernel bei `0x80608000`,
+   `PHYS_OFFSET 0x80600000`, SMEM/TZ, Lücken, ATAGs und Ramdisk unberührt,
+   für alle drei getesteten ATAG-Speicherangaben. Details in
+   [07-offline-tests.md](07-offline-tests.md).
 2. **Ramdisk-Offset.** Mit dem Vendor-Wert `0x01800000` liegt die Ramdisk 24 MiB
    hinter dem Kernel. Ein entpackter Mainline-Kernel ist größer und würde sie
    überschreiben. Deshalb neu: `0x04000000`. Stufe 1 bettet das initramfs

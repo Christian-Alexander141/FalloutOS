@@ -3,14 +3,16 @@
 # Output: $OUT/initramfs-stage1.cpio (uncompressed; the kernel embeds and
 # compresses it, see build-kernel.sh).
 
-. "$(dirname "$0")/lib.sh"
+DEVICE=htc-m7
+. "$(dirname "$0")/../../../scripts/lib.sh"
+. "$(dirname "$0")/env.sh"
 need python3
 [ -x "$BUSYBOX" ] || die "busybox missing, run scripts/fetch-sources.sh"
 check_hash sha256 "$BUSYBOX_BIN_SHA256" "$BUSYBOX"
 
 mkdir -p "$OUT"
 spec=$OUT/initramfs-stage1.spec
-I=$REPO/initramfs
+I=$DEVICE_DIR/initramfs
 cat > "$spec" <<EOF
 dir   /bin                               0755 0 0
 file  /bin/busybox  $BUSYBOX             0755 0 0

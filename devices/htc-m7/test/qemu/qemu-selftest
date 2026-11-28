@@ -1,0 +1,112 @@
+#!/bin/sh
+# FalloutOS stage 1 - self-test inside QEMU (virt + dummy_hcd).
+#
+# The gadget side is the unmodified stage-1 /init. The host side of the USB
+# link lives in the same kernel (dummy_hcd); its CDC-NCM interface is moved
+# into its own network namespace so that DHCP and telnet really cross the
+# USB link instead of short-cutting through local routing.
+
+fails=0
+pass() { echo "SELFTEST ok   $*"; }
+fail() { echo "SELFTEST FAIL $*"; fails=$((fails + 1)); }
+check() {
+	desc=$1
+	shift
+	if "$@" >/dev/null 2>&1; then pass "$desc"; else fail "$desc"; fi
+}
+
+sleep 1
+g=/sys/kernel/config/usb_gadget/falloutos
+
+# --- gadget side, as set up by /init -----------------------------------------
+check "gadget bound to dummy_udc.0" grep -qx dummy_udc.0 "$g/UDC"
+check "gadget has acm.usb0 + ncm.usb0" \
+	test -L "$g/configs/c.1/acm.usb0" -a -L "$g/configs/c.1/ncm.usb0"
+check "usb0 has 172.16.42.1/24" \
+	sh -c "ip -4 addr show usb0 | grep -q 'inet 172.16.42.1/24'"
+check "udhcpd running" pidof udhcpd
+check "telnetd listening on 172.16.42.1:23" \
+	sh -c "netstat -ltn | grep -q '172.16.42.1:23 '"
+
+# --- host side: CDC-NCM ------------------------------------------------------
+hostif=
+for i in $(seq 50); do
+	for n in /sys/class/net/*; do
+		drv=$(readlink "$n/device/driver" 2>/dev/null)
+		[ "${drv##*/}" = cdc_ncm ] && hostif=${n##*/}
+	done
+	[ -n "$hostif" ] && break
+	sleep 0.2
+done
+check "host enumerates CDC-NCM (${hostif:-none})" test -n "$hostif"
+
+if [ -n "$hostif" ]; then
+	unshare -n sleep 600 &
+	holder=$!
+	sleep 0.5
+	ip link set "$hostif" netns "$holder"
+	ns() { nsenter -t "$holder" -n "$@"; }
+	ns ip link set lo up
+	ns ip link set "$hostif" up
+	ns udhcpc -i "$hostif" -n -q -t 10 -T 1 \
+		-s /usr/share/falloutos/qemu-udhcpc.script >/dev/null 2>&1
+	check "host gets DHCP lease 172.16.42.2" \
+		sh -c "nsenter -t $holder -n ip -4 addr show $hostif | grep -q 'inet 172.16.42.2/'"
+	out=$( (sleep 1; echo 'echo TELNET-$((6*7))'; sleep 1; echo exit; sleep 1) |
+		ns timeout 8 nc 172.16.42.1 23 2>&1)
+	case $out in
+	*TELNET-42*) pass "telnet shell over USB network runs commands" ;;
+	*) fail "telnet shell over USB network runs commands"; echo "$out" | head -5 ;;
+	esac
+	kill "$holder"
+fi
+
+# --- host side: CDC-ACM ------------------------------------------------------
+acm=/dev/ttyACM0
+for i in $(seq 50); do
+	[ -c $acm ] && break
+	sleep 0.1
+done
+check "host enumerates CDC-ACM ($acm)" test -c $acm
+if [ -c $acm ]; then
+	exec 3<>$acm
+	stty -F $acm raw -echo
+	# Opening the port toggles DTR; the gadget shell may get a hangup and be
+	# restarted by /init's loop, losing a command sent at that moment. Send
+	# it a few times and stop at the first answer.
+	( for i in 1 2 3 4 5; do sleep 2; printf 'echo ACM-$((6*7))\n' >&3; done ) &
+	sender=$!
+	out=$(timeout 14 sh -c 'while IFS= read -r l; do echo "$l"; case $l in *ACM-42*) exit 0 ;; esac; done' <&3)
+	kill $sender 2>/dev/null
+	exec 3>&-
+	case $out in
+	*ACM-42*) pass "serial shell on ttyGS0 runs commands" ;;
+	*) fail "serial shell on ttyGS0 runs commands"; echo "$out" | head -5 ;;
+	esac
+fi
+
+# --- hardware probe (ATAG list placed at 0x80600100 by the test runner) ---------
+p=/run/m7-probe.txt
+for i in $(seq 50); do
+	dmesg | grep -q 'falloutos: probe written' && break
+	sleep 0.1
+done
+check "probe output written" test -s $p
+check "probe parses ATAG list" grep -q 'tag 0x54410001' $p
+check "probe finds panel ATAG" \
+	grep -q 'panel_type=0x00940067 (Sharp/Renesas, video mode' $p
+check "probe reads hboot cmdline" grep -q 'cmdline: .*androidboot.mode=normal' $p
+check "probe skips MDP MMIO without clocks" \
+	grep -q 'skipped: MDP clocks not confirmed running' $p
+check "probe lists the UDC" grep -q dummy_udc.0 $p
+
+echo "----- /run/m7-probe.txt (head)"
+sed -n '1,60p' $p
+echo "-----"
+if [ $fails -eq 0 ]; then
+	echo "SELFTEST RESULT: PASS"
+else
+	echo "SELFTEST RESULT: FAIL ($fails)"
+fi
+sync
+poweroff -f

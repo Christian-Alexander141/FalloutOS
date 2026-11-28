@@ -1,0 +1,8 @@
+#!/bin/sh
+# QEMU test overlay only, never part of the phone image.
+# Replaces /usr/share/falloutos/m7-probe: runs the real probe exactly as
+# /init calls it, then starts the self-test in the background.
+/usr/share/falloutos/m7-probe.real "$@"
+rc=$?
+setsid /usr/share/falloutos/qemu-selftest </dev/null >/dev/console 2>&1 &
+exit $rc

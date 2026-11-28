@@ -1,0 +1,26 @@
+#!/sbin/openrc-run
+# FalloutOS core: detect the device at boot and apply its profile, before
+# the gettys (and with them the FalloutOS session) start.
+
+description="FalloutOS hardware detection"
+
+depend() {
+	need localmount
+	after udev-settle udev-trigger
+	before local
+}
+
+start() {
+	ebegin "Detecting FalloutOS device"
+	dev=$(/usr/libexec/falloutos/detect-device --write 2>/dev/null)
+	rc=$?
+	if [ $rc -eq 0 ]; then
+		. /run/falloutos/device.env
+		echo "falloutos: device $dev ($FALLOUTOS_DETECTED_BY)" > /dev/kmsg
+		# state the session may write (it runs as the session user)
+		mkdir -p /run/falloutos/session
+		chown "${FALLOUTOS_SESSION_USER:-falloutos}" /run/falloutos/session 2>/dev/null
+		/usr/libexec/falloutos/apply-profile
+	fi
+	eend $rc
+}

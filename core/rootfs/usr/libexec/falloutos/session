@@ -1,0 +1,41 @@
+#!/bin/sh
+# FalloutOS core: the session on the main console.
+#
+# Started after autologin (see /etc/profile.d/falloutos-session.sh). Runs
+# fallout-ui if it is installed, otherwise a shell. When the program exits,
+# a shell follows; leaving that shell ends the login, init restarts the
+# getty, autologin starts the session again.
+#
+# Interface for fallout-ui (environment):
+#   FALLOUTOS_DEVICE        codename of the detected device (rpi3b, htc-m7, generic)
+#   FALLOUTOS_DEVICE_NAME   human-readable name
+#   FALLOUTOS_INPUT         keyboard | touch
+#   FALLOUTOS_PROFILE       path of the device profile (profile.conf)
+#   FALLOUTOS_SESSION=1     set inside the session
+
+# (FALLOUTOS_CORE_CONF / FALLOUTOS_RUN only for the tests in core/tests)
+. "${FALLOUTOS_CORE_CONF:-/usr/share/falloutos/core.conf}"
+RUN=${FALLOUTOS_RUN:-/run/falloutos}
+. "$RUN/device.env" 2>/dev/null
+export FALLOUTOS_DEVICE FALLOUTOS_DEVICE_NAME FALLOUTOS_INPUT FALLOUTOS_PROFILE
+export FALLOUTOS_SESSION=1
+
+note() {
+	echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*" >> "$RUN/session/log" 2>/dev/null
+	logger -t falloutos-session "$*" 2>/dev/null
+}
+
+tty=$(tty)
+if command -v "$FALLOUTOS_UI" >/dev/null 2>&1; then
+	note "start $FALLOUTOS_UI on $tty, device ${FALLOUTOS_DEVICE:-unknown}"
+	"$FALLOUTOS_UI"
+	rc=$?
+	note "$FALLOUTOS_UI exited with $rc"
+	printf '\n%s exited (%s). Shell follows; "exit" restarts the session.\n' \
+		"$FALLOUTOS_UI" "$rc"
+else
+	note "no $FALLOUTOS_UI installed, shell on $tty, device ${FALLOUTOS_DEVICE:-unknown}"
+	printf 'FalloutOS on %s (%s)\n%s is not installed yet. Shell follows; "exit" restarts the session.\n' \
+		"${FALLOUTOS_DEVICE_NAME:-unknown device}" "${FALLOUTOS_DEVICE:-?}" "$FALLOUTOS_UI"
+fi
+exec /bin/sh

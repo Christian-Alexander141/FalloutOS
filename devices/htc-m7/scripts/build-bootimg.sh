@@ -6,10 +6,12 @@
 # Test without writing to the phone:  fastboot boot boot-htc-m7-stage1.img
 # Flashing is a separate, explicit decision (see docs/htc-m7/06-testplan.md).
 
-. "$(dirname "$0")/lib.sh"
+DEVICE=htc-m7
+. "$(dirname "$0")/../../../scripts/lib.sh"
+. "$(dirname "$0")/env.sh"
 need python3 cpio gzip
 
-[ -s "$OUT/zImage-dtb" ] || die "run scripts/build-kernel.sh first"
+[ -s "$OUT/zImage-dtb" ] || die "run devices/htc-m7/scripts/build-kernel.sh first"
 
 # hboot expects a ramdisk; the real initramfs is built into the kernel, so
 # pass an empty (trailer-only) archive.

@@ -46,12 +46,12 @@ zulässt, ist ebenfalls offen.
 
 | Stufe | Ziel | Inhalt | Status |
 |---|---|---|---|
-| 1a | Kernel bootet, Shell über USB, Daten auslesen | DTS ohne Display, initramfs im Kernel, `m7-probe` | vorbereitet, Kernel noch nicht kompiliert |
+| 1a | Kernel bootet, Shell über USB, Daten auslesen | DTS ohne Display, initramfs im Kernel, `m7-probe` | gebaut; offline getestet (QEMU: hboot-Übergabe, Userspace; DTS-Abgleich), auf Hardware nicht getestet |
 | 1b | **TTY auf dem Display** | `simple-framebuffer` mit Adresse/Format aus 1a | wartet auf 1a |
 | 1c | Display unabhängig von hboot | DRM-Panel-Treiber (zuerst 0x940067), Backlight | wartet auf Panel-Typ |
 | 2 | Touch + virtuelle Tastatur | RMI4-Knoten auf GSBI3, Konsolen-Bildschirmtastatur (z. B. `fbkeyboard` oder `buffyboard`) | geplant |
 | 3 | WLAN | `brcmfmac` auf SDCC3, Firmware vom Gerät | geplant |
-| 4 | Nura-Integration | rootfs auf `system`, UI „none“, pmaports-Pakete | Patches vorbereitet |
+| 4 | Nura-Integration | rootfs auf `system` mit dem gemeinsamen FalloutOS-Core (`core/`), Geräteschicht `devices/htc-m7/` | Patches vorbereitet; Core und Image-Builder laufen bereits für den Pi 3B |
 | – | Audio | neue Treiber nötig | zurückgestellt |
 
 ## 4.4 Offene Fragen, die nur das Gerät beantwortet

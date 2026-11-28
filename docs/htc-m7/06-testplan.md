@@ -6,10 +6,22 @@ bzw. nur im RAM gebootet wird.
 
 | Schritt | Schreibt auf das Gerät? | Freigabe |
 |---|---|---|
+| T-1 Offline-Tests | kein Gerät beteiligt | – |
 | T0 Bestandsaufnahme | nein | – |
 | T1 `fastboot boot` Stufe 1a | nein (nur RAM) | ja (Hardwaretest) |
 | T2 Sicherung `boot` | nein (nur lesen) | – |
 | T3 `fastboot flash boot` | **ja** | **ja, ausdrücklich** |
+
+## T-1 – Offline-Tests (vor jedem Schritt am Gerät)
+
+```sh
+devices/htc-m7/build.sh && devices/htc-m7/test.sh
+```
+
+Müssen bestehen: DTS-Abgleich ohne FAIL, hboot-Übergabe in QEMU für alle
+drei ATAG-Varianten, stage-1-Userspace in QEMU. Was sie abdecken und was
+nicht: [07-offline-tests.md](07-offline-tests.md). Stand 2026-11-28: alle
+bestanden.
 
 ## T0 – Gerätezustand erfassen (nur lesen)
 
@@ -32,7 +44,7 @@ adb shell cat /proc/cmdline > m7-cmdline.txt
 ## T1 – Stufe 1a im RAM booten
 
 ```sh
-fastboot boot out/boot-htc-m7-stage1.img
+fastboot boot out/htc-m7/boot-htc-m7-stage1.img
 ```
 
 Erwartung: Das Splash-Logo bleibt stehen (Linux fasst das Display nicht an).
@@ -73,7 +85,7 @@ sha256sum boot-orig.img
 ## T3 – Flashen (nur mit ausdrücklicher Freigabe)
 
 ```sh
-fastboot flash boot out/boot-htc-m7-stage1.img
+fastboot flash boot out/htc-m7/boot-htc-m7-stage1.img
 fastboot reboot
 ```
 
