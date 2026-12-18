@@ -39,6 +39,10 @@ detect() { # detect <compatible...> -- <cmdline>
 
 check "Pi 3B device tree -> rpi3b" "$(detect raspberrypi,3-model-b brcm,bcm2837)" rpi3b
 check "M7 device tree -> htc-m7" "$(detect htc,m7 qcom,apq8064)" htc-m7
+check "iPhone 6s device tree -> apple-n71" "$(detect apple,n71 apple,s8000)" apple-n71
+check "iPhone 6s TSMC device tree -> apple-n71" "$(detect apple,n71m apple,s8003)" apple-n71
+check "iPhone 5s device tree -> apple-n51" "$(detect apple,n51 apple,s5l8960x)" apple-n51
+check "iPhone 5s LTE device tree -> apple-n51" "$(detect apple,n53 apple,s5l8960x)" apple-n51
 check "unknown board -> generic" "$(detect acme,board acme,soc)" generic
 check "most specific compatible wins" "$(detect raspberrypi,3-model-b htc,m7)" rpi3b
 check "cmdline override" "$(detect raspberrypi,3-model-b -- 'quiet falloutos.device=htc-m7')" htc-m7

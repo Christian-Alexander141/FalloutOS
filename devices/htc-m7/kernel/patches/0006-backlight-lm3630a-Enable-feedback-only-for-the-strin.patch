@@ -1,0 +1,104 @@
+From 21cfa2861c23f639aa9f9fce1c9dc3734902ef1b Mon Sep 17 00:00:00 2001
+From: Alex <Christian-Alexander141@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 15:24:10 +0100
+Subject: [PATCH 6/8] backlight: lm3630a: Enable feedback only for the strings
+ in use
+
+The Configuration register resets to 0x18, feedback enabled for both
+current sinks, and the driver only ever touches the PWM bits. The
+datasheet requires feedback on the connected strings only: "In a single
+string LED configuration the Feedback enable must be enabled for only
+that string (LED1 or LED2)" (SNVS974B, 7.3.1.8), and its recommended
+initialization clears the Bank B feedback when Bank B is unused (8.3.1,
+step 2).
+
+Remember which sinks the firmware node assigns to the banks and enable
+feedback for exactly those. Boards with both sinks in use, and platform
+data users, keep the current behaviour. Of the in-tree device trees
+only imx6sl-kobo-aura2 has a single string; it now gets feedback for
+ILED1 only.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/video/backlight/lm3630a_bl.c     | 23 ++++++++++++++++++++++-
+ include/linux/platform_data/lm3630a_bl.h |  4 ++++
+ 2 files changed, 26 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/video/backlight/lm3630a_bl.c b/drivers/video/backlight/lm3630a_bl.c
+index 8f49e59ce..8fbd5c50c 100644
+--- a/drivers/video/backlight/lm3630a_bl.c
++++ b/drivers/video/backlight/lm3630a_bl.c
+@@ -40,6 +40,10 @@
+ #define LM3630A_SINK_0		0
+ #define LM3630A_SINK_1		1
+ 
++/* Configuration register: feedback enable for ILED1 (bank A) and ILED2 */
++#define LM3630A_FB_EN_A		BIT(3)
++#define LM3630A_FB_EN_B		BIT(4)
++
+ struct lm3630a_chip {
+ 	struct device *dev;
+ 	struct delayed_work work;
+@@ -85,12 +89,26 @@ static int lm3630a_chip_init(struct lm3630a_chip *pchip)
+ {
+ 	int rval;
+ 	struct lm3630a_platform_data *pdata = pchip->pdata;
++	unsigned int fb = LM3630A_FB_EN_A | LM3630A_FB_EN_B;
++
++	/*
++	 * "In a single string LED configuration the Feedback enable must be
++	 * enabled for only that string" (datasheet 7.3.1.8). The reset value
++	 * enables both.
++	 */
++	if (pdata->led_sinks) {
++		fb = 0;
++		if (pdata->led_sinks & BIT(LM3630A_SINK_0))
++			fb |= LM3630A_FB_EN_A;
++		if (pdata->led_sinks & BIT(LM3630A_SINK_1))
++			fb |= LM3630A_FB_EN_B;
++	}
+ 
+ 	usleep_range(1000, 2000);
+ 	/* set Filter Strength Register */
+ 	rval = lm3630a_write(pchip, REG_FILTER_STRENGTH, 0x03);
+ 	/* set Cofig. register */
+-	rval |= lm3630a_update(pchip, REG_CONFIG, 0x07, pdata->pwm_ctrl);
++	rval |= lm3630a_update(pchip, REG_CONFIG, 0x1F, fb | pdata->pwm_ctrl);
+ 	/* set boost control */
+ 	rval |= lm3630a_write(pchip, REG_BOOST, 0x38);
+ 	/* set current A */
+@@ -489,6 +507,9 @@ static int lm3630a_parse_node(struct lm3630a_chip *pchip,
+ 		}
+ 	}
+ 
++	if (!ret)
++		pdata->led_sinks = seen_led_sources;
++
+ 	return ret;
+ }
+ 
+diff --git a/include/linux/platform_data/lm3630a_bl.h b/include/linux/platform_data/lm3630a_bl.h
+index 530be9318..a9997a752 100644
+--- a/include/linux/platform_data/lm3630a_bl.h
++++ b/include/linux/platform_data/lm3630a_bl.h
+@@ -44,6 +44,8 @@ enum lm3630a_ledb_ctrl {
+  *@ledb_ctrl     : led b disable, enable linear, enable exponential
+  *@pwm_period    : pwm period
+  *@pwm_ctrl      : pwm disable, bank a or b, active high or low
++ *@led_sinks     : current sinks with LEDs attached, BIT(0) = ILED1,
++ *                 BIT(1) = ILED2; 0 = both (feedback enabled for both)
+  */
+ struct lm3630a_platform_data {
+ 
+@@ -60,6 +62,8 @@ struct lm3630a_platform_data {
+ 	/* pwm config. */
+ 	unsigned int pwm_period;
+ 	enum lm3630a_pwm_ctrl pwm_ctrl;
++	/* current sinks in use */
++	unsigned int led_sinks;
+ };
+ 
+ #endif /* __LINUX_LM3630A_H */
+-- 
+2.53.0
+

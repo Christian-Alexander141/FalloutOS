@@ -4,7 +4,8 @@
     scripts/pmos-lock.py <device>
 
 Reads core/packages and devices/<device>/packages and freezes a snapshot of
-every repository in sources.lock under work/cache/apk/<arch>/<repo>/:
+every repository in sources.lock under work/cache/apk/<arch>/<repo>/ (or
+work/cache/apk/<APK_SNAP_DIR>/<repo>/ when device.conf sets APK_SNAP_DIR):
 the signed APKINDEX.tar.gz as it is right now, plus exactly the package
 files apk.static resolves for that list (in a throw-away root inside a user
 namespace, against these very index files). Writes
@@ -83,7 +84,11 @@ def main():
     device = sys.argv[1]
     ddir = REPO / "devices" / device
     lock = shell_vars(REPO / "sources.lock")
-    arch = shell_vars(ddir / "device.conf")["DEVICE_ARCH"]
+    device_config = shell_vars(ddir / "device.conf")
+    arch = device_config["DEVICE_ARCH"]
+    snap_name = device_config.get("APK_SNAP_DIR", arch)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", snap_name) or snap_name in {".", ".."}:
+        sys.exit(f"invalid APK_SNAP_DIR: {snap_name}")
     apk = WORK / "tools/apk.static"
     keys = WORK / "src/pmbootstrap/pmb/data/keys"
     if not apk.exists() or not keys.is_dir():
@@ -97,7 +102,9 @@ def main():
     world = package_list(REPO / "core/packages") + package_list(ddir / "packages")
 
     # 1. snapshot of the signed indexes
-    snap = WORK / f"cache/apk/{arch}"
+    # A device can opt into its own snapshot. This is necessary when two
+    # devices with the same architecture resolve different index versions.
+    snap = WORK / "cache/apk" / snap_name
     local = {}
     for name, url in mirrors.items():
         d = snap / name / arch

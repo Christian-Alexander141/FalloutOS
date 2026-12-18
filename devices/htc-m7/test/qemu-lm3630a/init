@@ -1,0 +1,55 @@
+#!/bin/busybox sh
+# LM3630A driver self-test, PID 1 of the QEMU vexpress-a15 test (never on
+# the phone). The "chip" is QEMU's at24c-eeprom at 0x36: a 256-byte
+# register file that stores whatever the driver writes.
+#
+# 1. preload the chip state given on the command line (lm3630a.preload=
+#    RRVV,RRVV,... in hex), 2. load the driver, 3. print the registers after
+#    probe and after two brightness changes, 4. power off.
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+
+REGS="0x00 0x01 0x02 0x03 0x04 0x05 0x06 0x1f 0x50"
+dev=$(ls -d /sys/bus/i2c/devices/*-0036 2>/dev/null | head -n 1)
+if [ -z "$dev" ]; then
+	echo "LM3630A no I2C device at 0x36"
+	echo "LM3630A-SELFTEST-DONE"
+	reboot -f
+fi
+bus=${dev##*/}
+bus=${bus%%-*}
+dump() {
+	for r in $REGS; do
+		echo "REG $1 $r $(i2cget -f -y "$bus" 0x36 "$r" b)"
+	done
+}
+
+for arg in $(cat /proc/cmdline); do
+	case $arg in
+	lm3630a.preload=*)
+		for rv in $(echo "${arg#*=}" | tr , ' '); do
+			i2cset -y "$bus" 0x36 "0x${rv%??}" "0x${rv#??}" b
+		done
+		;;
+	esac
+done
+dump preload
+
+insmod /lm3630a_bl.ko
+if [ -e "$dev/driver" ]; then echo "PROBE bound"; else echo "PROBE unbound"; fi
+dmesg | grep -i lm3630a | sed 's/^/DMESG /'
+dump probe
+bl=$(ls -d /sys/class/backlight/* 2>/dev/null | head -n 1)
+if [ -n "$bl" ]; then
+	echo "SYSFS ${bl##*/} max=$(cat "$bl/max_brightness") brightness=$(cat "$bl/brightness")"
+	echo 100 > "$bl/brightness"
+	dump set100
+	echo 2 > "$bl/brightness"
+	dump set2
+else
+	echo "SYSFS none"
+fi
+echo "LM3630A-SELFTEST-DONE"
+reboot -f

@@ -22,6 +22,7 @@ Arbeitsverzeichnisse: `work/` (Quellen, Toolchain, Zwischenstände) und
 | `build-kernel.sh` | `out/htc-m7/zImage-dtb` (7.2.0-falloutos-htc-m7) | ✅ gebaut, bitidentisch aus zwei Build-Verzeichnissen |
 | `build-bootimg.sh` | `out/htc-m7/boot-htc-m7-stage1.img` (7,8 MB von 16 MiB) | ✅ gegen AOSP `unpack_bootimg` geprüft |
 | `build-qemu.sh` | Testkernel für QEMU `virt` (`out/htc-m7/qemu/`) | ✅, nur für Tests |
+| `build-qemu-lm3630a.sh` | Testkernel + `lm3630a_bl.ko` für QEMU `vexpress-a15` (`out/htc-m7/qemu-lm3630a/`) | ✅, nur für Tests |
 
 Die Compiler-Warnungen des Builds stammen alle aus vorhandenen Treibern des
 Forks (jflte-Panel, `pinctrl-ssbi-mpp`), keine aus den FalloutOS-Patches.
@@ -49,7 +50,7 @@ Forks (jflte-Panel, `pinctrl-ssbi-mpp`), keine aus den FalloutOS-Patches.
   Image.
 
 Geprüft: Zwei Builds in `work/build/linux` und `work/build/linux-repro`
-ergeben dasselbe `zImage-dtb` (sha256 `40a0169f…`).
+ergeben dasselbe `zImage-dtb` (sha256 `9a011f12…`, Stand Patches 0001–0008).
 
 ## 5.3 Vertrauenskette der Downloads
 
@@ -73,7 +74,8 @@ Host (Ubuntu 24.04 getestet): `sh`, `git`, `curl`, `gpg`, `make`, `gcc`
 `sha256sum`/`sha512sum`. Kein Root nötig.
 
 Für die Offline-Tests zusätzlich: `ninja`, `libglib2.0-dev`, `zlib1g-dev`
-(QEMU-Build), optional `dt-schema` in einer venv für `dtbs_check`.
+(QEMU-Build), `cpp` (Test-DTBs des LM3630A-Tests), optional `dt-schema` in
+einer venv für `dtbs_check`.
 
 Zielgerät: HTC One M7 mit entsperrtem Bootloader (htcdev). Zum Testen auf dem
 Host: `fastboot` (Paket `android-tools-fastboot` / `fastboot`).

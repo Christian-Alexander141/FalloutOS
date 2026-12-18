@@ -1,0 +1,22 @@
+# FalloutOS apple-n71 overrides for device-apple-idevice.
+# The generic package supplies firmware, m1n1 and the Apple kernel; these
+# values describe this model and the FalloutOS NBD image.
+deviceinfo_format_version="0"
+deviceinfo_name="Apple iPhone 6s"
+deviceinfo_manufacturer="Apple"
+deviceinfo_codename="apple-n71"
+deviceinfo_year="2015"
+deviceinfo_arch="aarch64"
+deviceinfo_chassis="handset"
+deviceinfo_screen_width="750"
+deviceinfo_screen_height="1334"
+
+# m1n1 supports gzip and xz payloads, not the mkinitfs zstd default.
+deviceinfo_initfs_compression="gzip"
+# The NBD image uses ordinary 512-byte sectors, not the phone's NVMe sector
+# size. This also keeps the pmOS netboot hook and the image layout in sync.
+deviceinfo_rootfs_image_sector_size="512"
+# boot-deploy copies both model DTBs and generates the cmdline embedded by
+# m1n1; m1n1 selects the one matching the phone's ADT target-type.
+deviceinfo_dtb="apple/s8000-n71 apple/s8003-n71m"
+deviceinfo_generate_cmdline_txt="true"

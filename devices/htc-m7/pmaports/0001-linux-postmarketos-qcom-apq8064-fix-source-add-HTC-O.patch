@@ -1,22 +1,47 @@
-From 138348a31788b37ca4dbcf52705004b38897d1f6 Mon Sep 17 00:00:00 2001
+From 7ed6ab78b33a50fc404890b56bfdb03955f3bbe1 Mon Sep 17 00:00:00 2001
 From: Alex <Christian-Alexander141@users.noreply.github.com>
 Date: Fri, 27 Nov 2026 23:40:03 +0100
 Subject: [PATCH 1/3] linux-postmarketos-qcom-apq8064: fix source, add HTC One
- M7 dts
+ M7 patches
 
 The source URL archive/$_tag/$_commit.tar.gz is resolved by GitHub as
 the head of branch $_tag, not as $_commit. Since the branch moved on
 (cc2a6a24 as of 2026-11-27) the download no longer matches the pinned
 sha512 and the package cannot be built. Use the commit archive instead.
 
-Add the stage-1 device tree for the HTC One (M7).
+Add the HTC One (M7) kernel patches (FalloutOS devices/htc-m7):
+
+- 0001, 0003, 0004, 0008: device tree and board binding
+- 0002: decompressor honours linux,usable-memory-range of an appended
+  DTB. Without it the M7 kernel decompresses into SMEM/TZ at
+  0x80008000. Boards whose appended DTB has no usable-memory-range see
+  no change.
+- 0005-0007: lm3630a backlight: full-scale current and OVP from the
+  device tree, feedback only for connected strings. No change for
+  device trees without the new properties, except the feedback of an
+  unused string; no APQ8064 board in this package uses the LM3630A yet
+  (the M7 node is disabled).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  ...-qcom-apq8064-add-HTC-One-M7-stage-1.patch | 281 ++++++++++++++++++
- .../linux-postmarketos-qcom-apq8064/APKBUILD  |  13 +-
- 2 files changed, 289 insertions(+), 5 deletions(-)
+ ...-honour-linux-usable-memory-range-of.patch | 151 ++++++++++
+ ...8064-htc-m7-match-vendor-USB-PHY-and.patch |  65 ++++
+ ...-dt-bindings-arm-qcom-Add-HTC-One-M7.patch |  28 ++
+ ...light-lm3630a-Add-OVP-and-full-scale.patch |  75 +++++
+ ...a-Enable-feedback-only-for-the-strin.patch | 104 +++++++
+ ...a-Set-full-scale-current-and-OVP-fro.patch | 162 ++++++++++
+ ...8064-htc-m7-add-the-sensor-I2C-bus-a.patch | 142 +++++++++
+ .../linux-postmarketos-qcom-apq8064/APKBUILD  |  27 +-
+ 9 files changed, 1030 insertions(+), 5 deletions(-)
  create mode 100644 device/testing/linux-postmarketos-qcom-apq8064/0001-ARM-dts-qcom-apq8064-add-HTC-One-M7-stage-1.patch
+ create mode 100644 device/testing/linux-postmarketos-qcom-apq8064/0002-ARM-decompressor-honour-linux-usable-memory-range-of.patch
+ create mode 100644 device/testing/linux-postmarketos-qcom-apq8064/0003-ARM-dts-qcom-apq8064-htc-m7-match-vendor-USB-PHY-and.patch
+ create mode 100644 device/testing/linux-postmarketos-qcom-apq8064/0004-dt-bindings-arm-qcom-Add-HTC-One-M7.patch
+ create mode 100644 device/testing/linux-postmarketos-qcom-apq8064/0005-dt-bindings-backlight-lm3630a-Add-OVP-and-full-scale.patch
+ create mode 100644 device/testing/linux-postmarketos-qcom-apq8064/0006-backlight-lm3630a-Enable-feedback-only-for-the-strin.patch
+ create mode 100644 device/testing/linux-postmarketos-qcom-apq8064/0007-backlight-lm3630a-Set-full-scale-current-and-OVP-fro.patch
+ create mode 100644 device/testing/linux-postmarketos-qcom-apq8064/0008-ARM-dts-qcom-apq8064-htc-m7-add-the-sensor-I2C-bus-a.patch
 
 diff --git a/device/testing/linux-postmarketos-qcom-apq8064/0001-ARM-dts-qcom-apq8064-add-HTC-One-M7-stage-1.patch b/device/testing/linux-postmarketos-qcom-apq8064/0001-ARM-dts-qcom-apq8064-add-HTC-One-M7-stage-1.patch
 new file mode 100644
@@ -305,8 +330,777 @@ index 0000000..1383b97
 +-- 
 +2.53.0
 +
+diff --git a/device/testing/linux-postmarketos-qcom-apq8064/0002-ARM-decompressor-honour-linux-usable-memory-range-of.patch b/device/testing/linux-postmarketos-qcom-apq8064/0002-ARM-decompressor-honour-linux-usable-memory-range-of.patch
+new file mode 100644
+index 0000000..a4f346c
+--- /dev/null
++++ b/device/testing/linux-postmarketos-qcom-apq8064/0002-ARM-decompressor-honour-linux-usable-memory-range-of.patch
+@@ -0,0 +1,151 @@
++From d44b3fa45baa91bb5051fa91d9524af7ac7ad691 Mon Sep 17 00:00:00 2001
++From: Alex <Christian-Alexander141@users.noreply.github.com>
++Date: Sat, 28 Nov 2026 11:45:57 +0100
++Subject: [PATCH 2/3] ARM: decompressor: honour linux,usable-memory-range of an
++ appended DTB
++
++With CONFIG_AUTO_ZRELADDR the decompressor derives the start of RAM by
++masking the PC with 0xf8000000 and validates the result against the DTB
++with fdt_check_mem_start(). The validation is skipped when a DTB is
++appended to the zImage, because ATAGs may still replace its memory
++nodes.
++
++HTC hboot on APQ8064 (HTC One M7) passes no DTB and loads the zImage to
++0x80608000. RAM from 0x80000000 to 0x805fffff holds SMEM, boot loader
++and TrustZone data. The masked PC is 0x80000000, so the kernel was
++decompressed to 0x80008000, its page tables to 0x80004000, and the
++ATAG list at 0x80600100 was overwritten.
++
++An appended DTB that sets linux,usable-memory-range states the limit
++explicitly, and that limit holds whatever the ATAGs report. Validate
++against such a DTB; appended DTBs without the property keep the
++current behaviour.
++
++The early stack lies past _edata, on top of the appended DTB, so move
++it past the DTB before calling fdt_check_mem_start(), as is already
++done before atags_to_fdt(). restart sets the stack up again.
++
++Found by emulating the hboot handoff in QEMU (canary pattern in
++0x80000000-0x805fffff); not yet tested on hardware.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ .../arm/boot/compressed/fdt_check_mem_start.c | 12 ++++-
++ arch/arm/boot/compressed/head.S               | 46 +++++++++++++------
++ arch/arm/boot/compressed/misc.h               |  3 +-
++ 3 files changed, 44 insertions(+), 17 deletions(-)
++
++diff --git a/arch/arm/boot/compressed/fdt_check_mem_start.c b/arch/arm/boot/compressed/fdt_check_mem_start.c
++index aa856567f..4bbc0a4fb 100644
++--- a/arch/arm/boot/compressed/fdt_check_mem_start.c
+++++ b/arch/arm/boot/compressed/fdt_check_mem_start.c
++@@ -59,9 +59,16 @@ static uint64_t get_val(const fdt32_t *cells, uint32_t ncells)
++  * used if it yields a valid address, unless the "linux,usable-memory-range"
++  * property is present.
++  *
+++ * An appended DTB (@appended != 0) is only used when it carries
+++ * "linux,usable-memory-range": its memory nodes may still be replaced by
+++ * ATAGs, but an explicit limit set by its author is valid either way.  This
+++ * keeps boot loaders that load the zImage just above reserved memory at the
+++ * start of RAM (e.g. HTC hboot on APQ8064) from having the kernel
+++ * decompressed into that reserved memory.
+++ *
++  * Return value: start address of physical memory to use
++  */
++-uint32_t fdt_check_mem_start(uint32_t mem_start, const void *fdt)
+++uint32_t fdt_check_mem_start(uint32_t mem_start, const void *fdt, int appended)
++ {
++ 	uint32_t addr_cells, size_cells, usable_base, base;
++ 	uint32_t fdt_mem_start = 0xffffffff;
++@@ -89,6 +96,9 @@ uint32_t fdt_check_mem_start(uint32_t mem_start, const void *fdt)
++ 	 */
++ 	usable = get_prop(fdt, "/chosen", "linux,usable-memory-range",
++ 			  (addr_cells + size_cells) * sizeof(fdt32_t));
+++	if (appended && !usable)
+++		return mem_start;
+++
++ 	if (usable) {
++ 		size = get_val(usable + addr_cells, size_cells);
++ 		if (!size)
++diff --git a/arch/arm/boot/compressed/head.S b/arch/arm/boot/compressed/head.S
++index 9f406e9c0..a810076cd 100644
++--- a/arch/arm/boot/compressed/head.S
+++++ b/arch/arm/boot/compressed/head.S
++@@ -280,20 +280,8 @@ not_angel:
++ 		and	r0, r0, #0xf8000000
++ #ifdef CONFIG_USE_OF
++ 		adr	r1, LC1
++-#ifdef CONFIG_ARM_APPENDED_DTB
++-		/*
++-		 * Look for an appended DTB.  If found, we cannot use it to
++-		 * validate the calculated start of physical memory, as its
++-		 * memory nodes may need to be augmented by ATAGS stored at
++-		 * an offset from the same start of physical memory.
++-		 */
++-		ldr	r2, [r1, #4]	@ get &_edata
++-		add	r2, r2, r1	@ relocate it
++-		ldr	r2, [r2]	@ get DTB signature
++-		ldr	r3, =OF_DT_MAGIC
++-		cmp	r2, r3		@ do we have a DTB there?
++-		beq	1f		@ if yes, skip validation
++-#endif /* CONFIG_ARM_APPENDED_DTB */
+++		ldr	r3, [r1, #4]	@ get &_edata
+++		add	r3, r3, r1	@ relocate it
++ 
++ 		/*
++ 		 * Make sure we have some stack before calling C code.
++@@ -305,8 +293,36 @@ not_angel:
++ 
++ 		/* Validate calculated start against passed DTB */
++ 		mov	r1, r8
++-		bl	fdt_check_mem_start
+++		mov	r2, #0
+++#ifdef CONFIG_ARM_APPENDED_DTB
+++		/*
+++		 * Look for an appended DTB.  Its memory nodes may still need
+++		 * to be augmented by ATAGS stored at an offset from the same
+++		 * start of physical memory, so fdt_check_mem_start() only
+++		 * uses it when it limits memory explicitly through
+++		 * "linux,usable-memory-range".
+++		 */
+++		ldr	r2, [r3]	@ get DTB signature
+++		ldr	ip, =OF_DT_MAGIC
+++		cmp	r2, ip		@ do we have a DTB there?
+++		mov	r2, #0
+++		bne	1f
+++
+++		/*
+++		 * The stack lies past _edata, i.e. on top of the appended
+++		 * DTB.  Move it past the DTB before calling C code; restart
+++		 * sets it up again.
+++		 */
+++		ldr	r2, [r3, #4]	@ get DTB size
+++		be32tocpu r2, ip
+++		add	r2, r2, #7	@ preserve 64-bit alignment
+++		bic	r2, r2, #7
+++		add	sp, sp, r2
+++		mov	r1, r3		@ validate against the appended DTB
+++		mov	r2, #1
++ 1:
+++#endif /* CONFIG_ARM_APPENDED_DTB */
+++		bl	fdt_check_mem_start
++ #endif /* CONFIG_USE_OF */
++ 		/* Determine final kernel image address. */
++ 		add	r4, r0, #TEXT_OFFSET
++diff --git a/arch/arm/boot/compressed/misc.h b/arch/arm/boot/compressed/misc.h
++index 8c73940b5..133563609 100644
++--- a/arch/arm/boot/compressed/misc.h
+++++ b/arch/arm/boot/compressed/misc.h
++@@ -12,7 +12,8 @@ decompress_kernel(unsigned long output_start, unsigned long free_mem_ptr_p,
++ 		  unsigned long free_mem_ptr_end_p, int arch_id);
++ void __fortify_panic(const u8 reason, size_t avail, size_t size);
++ int atags_to_fdt(void *atag_list, void *fdt, int total_space);
++-uint32_t fdt_check_mem_start(uint32_t mem_start, const void *fdt);
+++uint32_t fdt_check_mem_start(uint32_t mem_start, const void *fdt,
+++			     int appended);
++ int do_decompress(u8 *input, int len, u8 *output, void (*error)(char *x));
++ 
++ extern char input_data[];
++-- 
++2.53.0
++
+diff --git a/device/testing/linux-postmarketos-qcom-apq8064/0003-ARM-dts-qcom-apq8064-htc-m7-match-vendor-USB-PHY-and.patch b/device/testing/linux-postmarketos-qcom-apq8064/0003-ARM-dts-qcom-apq8064-htc-m7-match-vendor-USB-PHY-and.patch
+new file mode 100644
+index 0000000..740fdcf
+--- /dev/null
++++ b/device/testing/linux-postmarketos-qcom-apq8064/0003-ARM-dts-qcom-apq8064-htc-m7-match-vendor-USB-PHY-and.patch
+@@ -0,0 +1,65 @@
++From 55ca00484a76726b731ee1dbaec60c75bd5de909 Mon Sep 17 00:00:00 2001
++From: Alex <Christian-Alexander141@users.noreply.github.com>
++Date: Sat, 28 Nov 2026 11:46:11 +0100
++Subject: [PATCH 3/3] ARM: dts: qcom: apq8064-htc-m7: match vendor USB PHY and
++ L4 settings
++
++Align two values with the vendor kernel (LineageOS/android_kernel_htc_m7
++@ f6eb6496), found by cross-checking the DTB against the board files:
++
++- usb_hs1_phy: program the board's ULPI tuning. msm_otg wrote 0x37 to
++  ULPI register 0x81 and 0x3c to 0x82 (phy_init_seq, board-m7.c); the
++  mainline PHY driver takes offsets from ULPI_EXT_VENDOR_SPECIFIC (0x80).
++- pm8921_l4: enable the pull-down like the vendor kernel (RPM_LDO(L4,
++  1, 1, ...)) and the other APQ8064 boards.
++
++Also correct the comment on linux,usable-memory-range: the decompressor
++only honours it for an appended DTB with the matching decompressor
++change.
++
++Not yet tested on hardware.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7.dts | 11 +++++++++--
++ 1 file changed, 9 insertions(+), 2 deletions(-)
++
++diff --git a/arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7.dts b/arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7.dts
++index 2a0166477..6b7f7acde 100644
++--- a/arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7.dts
+++++ b/arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7.dts
++@@ -37,8 +37,11 @@ chosen {
++ 		 * hboot reports RAM through ATAGs, which ARM_ATAG_DTB_COMPAT
++ 		 * copies into /memory. The vendor kernel ignored them
++ 		 * (m7_fixup) and hard-coded the banks below. Clip whatever
++-		 * hboot reports, so neither the zImage decompressor nor the
++-		 * kernel use 0x80000000-0x805fffff (SMEM, boot loader, TZ).
+++		 * hboot reports, so the kernel does not use
+++		 * 0x80000000-0x805fffff (SMEM, boot loader, TZ). The zImage
+++		 * decompressor only honours this for an appended DTB with
+++		 * "ARM: decompressor: honour linux,usable-memory-range of an
+++		 * appended DTB"; without it, it decompresses to 0x80008000.
++ 		 */
++ 		linux,usable-memory-range = <0x80600000 0x7fa00000>;
++ 	};
++@@ -187,6 +190,7 @@ pm8921_l4: l4 {
++ 			regulator-min-microvolt = <1800000>;
++ 			regulator-max-microvolt = <1800000>;
++ 			regulator-always-on;
+++			bias-pull-down;
++ 		};
++ 
++ 		/* sdc_vdd (eMMC) */
++@@ -209,6 +213,9 @@ &sdcc1 {
++ &usb_hs1_phy {
++ 	v3p3-supply = <&pm8921_l3>;
++ 	v1p8-supply = <&pm8921_l4>;
+++
+++	/* Board tuning from the vendor kernel (phy_init_seq in board-m7.c) */
+++	qcom,init-seq = /bits/ 8 <0x1 0x37 0x2 0x3c>;
++ };
++ 
++ /*
++-- 
++2.53.0
++
+diff --git a/device/testing/linux-postmarketos-qcom-apq8064/0004-dt-bindings-arm-qcom-Add-HTC-One-M7.patch b/device/testing/linux-postmarketos-qcom-apq8064/0004-dt-bindings-arm-qcom-Add-HTC-One-M7.patch
+new file mode 100644
+index 0000000..9c51dbe
+--- /dev/null
++++ b/device/testing/linux-postmarketos-qcom-apq8064/0004-dt-bindings-arm-qcom-Add-HTC-One-M7.patch
+@@ -0,0 +1,28 @@
++From e4825eeb83ba75bf37d94dd980c8cbdd62673b10 Mon Sep 17 00:00:00 2001
++From: Alex <Christian-Alexander141@users.noreply.github.com>
++Date: Sat, 28 Nov 2026 12:01:25 +0100
++Subject: [PATCH] dt-bindings: arm: qcom: Add HTC One (M7)
++
++Document the HTC One (M7), a phone based on the Qualcomm APQ8064T
++(Snapdragon 600).
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ Documentation/devicetree/bindings/arm/qcom.yaml | 1 +
++ 1 file changed, 1 insertion(+)
++
++diff --git a/Documentation/devicetree/bindings/arm/qcom.yaml b/Documentation/devicetree/bindings/arm/qcom.yaml
++index f1401c58a..5c5cb964c 100644
++--- a/Documentation/devicetree/bindings/arm/qcom.yaml
+++++ b/Documentation/devicetree/bindings/arm/qcom.yaml
++@@ -38,6 +38,7 @@ properties:
++       - items:
++           - enum:
++               - asus,nexus7-flo
+++              - htc,m7
++               - lg,nexus4-mako
++               - samsung,jflte
++               - sony,xperia-yuga
++-- 
++2.53.0
++
+diff --git a/device/testing/linux-postmarketos-qcom-apq8064/0005-dt-bindings-backlight-lm3630a-Add-OVP-and-full-scale.patch b/device/testing/linux-postmarketos-qcom-apq8064/0005-dt-bindings-backlight-lm3630a-Add-OVP-and-full-scale.patch
+new file mode 100644
+index 0000000..1fa66c2
+--- /dev/null
++++ b/device/testing/linux-postmarketos-qcom-apq8064/0005-dt-bindings-backlight-lm3630a-Add-OVP-and-full-scale.patch
+@@ -0,0 +1,75 @@
++From c4ce5dab353ef1de3016b782b268013fd8f74fb1 Mon Sep 17 00:00:00 2001
++From: Alex <Christian-Alexander141@users.noreply.github.com>
++Date: Sat, 28 Nov 2026 15:23:30 +0100
++Subject: [PATCH 5/8] dt-bindings: backlight: lm3630a: Add OVP and full-scale
++ current
++
++The driver programs the boost overvoltage protection to 24 V and the
++full-scale current of both banks to 28.25 mA, the maximum. Boards with
++longer LED strings need a higher OVP threshold, and boards whose LEDs
++are rated below 28.25 mA must not be driven at full scale.
++
++Describe both: ti,ovp-microvolt (16, 24, 32 or 40 V, as in the
++datasheet's Boost Control register) and the common led-max-microamp per
++bank (5 mA to 28.25 mA, ILED_FULLSCALE = 5 mA + code x 0.75 mA).
++
++Datasheet: TI SNVS974B, 7.3.1.11, 7.3.3.1, 7.6.2 (tables 6 and 9).
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ .../leds/backlight/lm3630a-backlight.yaml      | 18 ++++++++++++++++++
++ 1 file changed, 18 insertions(+)
++
++diff --git a/Documentation/devicetree/bindings/leds/backlight/lm3630a-backlight.yaml b/Documentation/devicetree/bindings/leds/backlight/lm3630a-backlight.yaml
++index 3c9b4054e..c5f2ce4dc 100644
++--- a/Documentation/devicetree/bindings/leds/backlight/lm3630a-backlight.yaml
+++++ b/Documentation/devicetree/bindings/leds/backlight/lm3630a-backlight.yaml
++@@ -33,6 +33,13 @@ properties:
++     description: GPIO to use to enable/disable the backlight (HWEN pin).
++     maxItems: 1
++ 
+++  ti,ovp-microvolt:
+++    description: |
+++      Overvoltage protection threshold of the boost converter. Boards whose
+++      LED strings need more than 24 V must raise it.
+++    default: 24000000
+++    enum: [16000000, 24000000, 32000000, 40000000]
+++
++ required:
++   - compatible
++   - reg
++@@ -77,6 +84,15 @@ patternProperties:
++         minimum: 0
++         maximum: 255
++ 
+++      led-max-microamp:
+++        description: |
+++          Full-scale current of the control bank, i.e. the LED current at
+++          brightness 255. The chip supports 5 mA to 28.25 mA in steps of
+++          0.75 mA; values in between are rounded down. Without this
+++          property the full-scale current is 28.25 mA.
+++        minimum: 5000
+++        maximum: 28250
+++
++       ti,linear-mapping-mode:
++         description: |
++           Enable linear mapping mode. If disabled, then it will use exponential
++@@ -123,6 +139,7 @@ examples:
++         led-controller@38 {
++                 compatible = "ti,lm3630a";
++                 reg = <0x38>;
+++                ti,ovp-microvolt = <32000000>;
++ 
++                 #address-cells = <1>;
++                 #size-cells = <0>;
++@@ -136,6 +153,7 @@ examples:
++                 led@1 {
++                         reg = <1>;
++                         default-brightness = <225>;
+++                        led-max-microamp = <20000>;
++                         ti,linear-mapping-mode;
++                 };
++         };
++-- 
++2.53.0
++
+diff --git a/device/testing/linux-postmarketos-qcom-apq8064/0006-backlight-lm3630a-Enable-feedback-only-for-the-strin.patch b/device/testing/linux-postmarketos-qcom-apq8064/0006-backlight-lm3630a-Enable-feedback-only-for-the-strin.patch
+new file mode 100644
+index 0000000..5be0929
+--- /dev/null
++++ b/device/testing/linux-postmarketos-qcom-apq8064/0006-backlight-lm3630a-Enable-feedback-only-for-the-strin.patch
+@@ -0,0 +1,104 @@
++From 21cfa2861c23f639aa9f9fce1c9dc3734902ef1b Mon Sep 17 00:00:00 2001
++From: Alex <Christian-Alexander141@users.noreply.github.com>
++Date: Sat, 28 Nov 2026 15:24:10 +0100
++Subject: [PATCH 6/8] backlight: lm3630a: Enable feedback only for the strings
++ in use
++
++The Configuration register resets to 0x18, feedback enabled for both
++current sinks, and the driver only ever touches the PWM bits. The
++datasheet requires feedback on the connected strings only: "In a single
++string LED configuration the Feedback enable must be enabled for only
++that string (LED1 or LED2)" (SNVS974B, 7.3.1.8), and its recommended
++initialization clears the Bank B feedback when Bank B is unused (8.3.1,
++step 2).
++
++Remember which sinks the firmware node assigns to the banks and enable
++feedback for exactly those. Boards with both sinks in use, and platform
++data users, keep the current behaviour. Of the in-tree device trees
++only imx6sl-kobo-aura2 has a single string; it now gets feedback for
++ILED1 only.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ drivers/video/backlight/lm3630a_bl.c     | 23 ++++++++++++++++++++++-
++ include/linux/platform_data/lm3630a_bl.h |  4 ++++
++ 2 files changed, 26 insertions(+), 1 deletion(-)
++
++diff --git a/drivers/video/backlight/lm3630a_bl.c b/drivers/video/backlight/lm3630a_bl.c
++index 8f49e59ce..8fbd5c50c 100644
++--- a/drivers/video/backlight/lm3630a_bl.c
+++++ b/drivers/video/backlight/lm3630a_bl.c
++@@ -40,6 +40,10 @@
++ #define LM3630A_SINK_0		0
++ #define LM3630A_SINK_1		1
++ 
+++/* Configuration register: feedback enable for ILED1 (bank A) and ILED2 */
+++#define LM3630A_FB_EN_A		BIT(3)
+++#define LM3630A_FB_EN_B		BIT(4)
+++
++ struct lm3630a_chip {
++ 	struct device *dev;
++ 	struct delayed_work work;
++@@ -85,12 +89,26 @@ static int lm3630a_chip_init(struct lm3630a_chip *pchip)
++ {
++ 	int rval;
++ 	struct lm3630a_platform_data *pdata = pchip->pdata;
+++	unsigned int fb = LM3630A_FB_EN_A | LM3630A_FB_EN_B;
+++
+++	/*
+++	 * "In a single string LED configuration the Feedback enable must be
+++	 * enabled for only that string" (datasheet 7.3.1.8). The reset value
+++	 * enables both.
+++	 */
+++	if (pdata->led_sinks) {
+++		fb = 0;
+++		if (pdata->led_sinks & BIT(LM3630A_SINK_0))
+++			fb |= LM3630A_FB_EN_A;
+++		if (pdata->led_sinks & BIT(LM3630A_SINK_1))
+++			fb |= LM3630A_FB_EN_B;
+++	}
++ 
++ 	usleep_range(1000, 2000);
++ 	/* set Filter Strength Register */
++ 	rval = lm3630a_write(pchip, REG_FILTER_STRENGTH, 0x03);
++ 	/* set Cofig. register */
++-	rval |= lm3630a_update(pchip, REG_CONFIG, 0x07, pdata->pwm_ctrl);
+++	rval |= lm3630a_update(pchip, REG_CONFIG, 0x1F, fb | pdata->pwm_ctrl);
++ 	/* set boost control */
++ 	rval |= lm3630a_write(pchip, REG_BOOST, 0x38);
++ 	/* set current A */
++@@ -489,6 +507,9 @@ static int lm3630a_parse_node(struct lm3630a_chip *pchip,
++ 		}
++ 	}
++ 
+++	if (!ret)
+++		pdata->led_sinks = seen_led_sources;
+++
++ 	return ret;
++ }
++ 
++diff --git a/include/linux/platform_data/lm3630a_bl.h b/include/linux/platform_data/lm3630a_bl.h
++index 530be9318..a9997a752 100644
++--- a/include/linux/platform_data/lm3630a_bl.h
+++++ b/include/linux/platform_data/lm3630a_bl.h
++@@ -44,6 +44,8 @@ enum lm3630a_ledb_ctrl {
++  *@ledb_ctrl     : led b disable, enable linear, enable exponential
++  *@pwm_period    : pwm period
++  *@pwm_ctrl      : pwm disable, bank a or b, active high or low
+++ *@led_sinks     : current sinks with LEDs attached, BIT(0) = ILED1,
+++ *                 BIT(1) = ILED2; 0 = both (feedback enabled for both)
++  */
++ struct lm3630a_platform_data {
++ 
++@@ -60,6 +62,8 @@ struct lm3630a_platform_data {
++ 	/* pwm config. */
++ 	unsigned int pwm_period;
++ 	enum lm3630a_pwm_ctrl pwm_ctrl;
+++	/* current sinks in use */
+++	unsigned int led_sinks;
++ };
++ 
++ #endif /* __LINUX_LM3630A_H */
++-- 
++2.53.0
++
+diff --git a/device/testing/linux-postmarketos-qcom-apq8064/0007-backlight-lm3630a-Set-full-scale-current-and-OVP-fro.patch b/device/testing/linux-postmarketos-qcom-apq8064/0007-backlight-lm3630a-Set-full-scale-current-and-OVP-fro.patch
+new file mode 100644
+index 0000000..1cdd5a7
+--- /dev/null
++++ b/device/testing/linux-postmarketos-qcom-apq8064/0007-backlight-lm3630a-Set-full-scale-current-and-OVP-fro.patch
+@@ -0,0 +1,162 @@
++From 3afbe79b091d118b39be99232fc90895fe68bce9 Mon Sep 17 00:00:00 2001
++From: Alex <Christian-Alexander141@users.noreply.github.com>
++Date: Sat, 28 Nov 2026 15:25:17 +0100
++Subject: [PATCH 7/8] backlight: lm3630a: Set full-scale current and OVP from
++ firmware
++
++The driver always programs a full-scale current of 28.25 mA (code 0x1F)
++for both banks and an OVP threshold of 24 V (Boost Control 0x38). Boards
++whose LEDs are specified for less current are overdriven at high
++brightness, and boards with LED strings above 24 V hit OVP.
++
++One such board is the HTC One (M7): its vendor kernel initialises the
++chip with 20 mA full scale and 40 V OVP (Current A 0x14, Boost Control
++0x78), the example values of the datasheet's recommended initialization
++sequence.
++
++Read led-max-microamp per bank and ti,ovp-microvolt. The current is
++rounded down to the next 0.75 mA step, so the chip never exceeds the
++given maximum. Without the properties nothing changes.
++
++Datasheet: TI SNVS974B, 7.3.1.11 (equation 1), 7.3.3.1, 8.3.1.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ drivers/video/backlight/lm3630a_bl.c     | 58 ++++++++++++++++++++++--
++ include/linux/platform_data/lm3630a_bl.h |  7 +++
++ 2 files changed, 62 insertions(+), 3 deletions(-)
++
++diff --git a/drivers/video/backlight/lm3630a_bl.c b/drivers/video/backlight/lm3630a_bl.c
++index 8fbd5c50c..31407c9dc 100644
++--- a/drivers/video/backlight/lm3630a_bl.c
+++++ b/drivers/video/backlight/lm3630a_bl.c
++@@ -13,6 +13,7 @@
++ #include <linux/interrupt.h>
++ #include <linux/regmap.h>
++ #include <linux/gpio/consumer.h>
+++#include <linux/property.h>
++ #include <linux/pwm.h>
++ #include <linux/platform_data/lm3630a_bl.h>
++ 
++@@ -44,6 +45,16 @@
++ #define LM3630A_FB_EN_A		BIT(3)
++ #define LM3630A_FB_EN_B		BIT(4)
++ 
+++/* Boost Control register: OVP 24 V, OCP 1.2 A, 500 kHz */
+++#define LM3630A_BOOST_DEFAULT	0x38
+++#define LM3630A_BOOST_OVP_SHIFT	5
+++#define LM3630A_BOOST_OVP_MASK	(0x3 << LM3630A_BOOST_OVP_SHIFT)
+++
+++/* Full-scale current: 5 mA + code x 0.75 mA, code 0..31 */
+++#define LM3630A_I_MIN_UA	5000
+++#define LM3630A_I_STEP_UA	750
+++#define LM3630A_I_MAX_UA	(LM3630A_I_MIN_UA + 0x1F * LM3630A_I_STEP_UA)
+++
++ struct lm3630a_chip {
++ 	struct device *dev;
++ 	struct delayed_work work;
++@@ -90,6 +101,22 @@ static int lm3630a_chip_init(struct lm3630a_chip *pchip)
++ 	int rval;
++ 	struct lm3630a_platform_data *pdata = pchip->pdata;
++ 	unsigned int fb = LM3630A_FB_EN_A | LM3630A_FB_EN_B;
+++	unsigned int boost = LM3630A_BOOST_DEFAULT;
+++	unsigned int i_a = 0x1F, i_b = 0x1F;
+++
+++	/* 16, 24, 32 or 40 V; checked when parsing */
+++	if (pdata->ovp_microvolt) {
+++		boost &= ~LM3630A_BOOST_OVP_MASK;
+++		boost |= (pdata->ovp_microvolt / 8000000 - 2)
+++			 << LM3630A_BOOST_OVP_SHIFT;
+++	}
+++	/* round down: never exceed the requested maximum */
+++	if (pdata->leda_max_microamp)
+++		i_a = (pdata->leda_max_microamp - LM3630A_I_MIN_UA) /
+++		      LM3630A_I_STEP_UA;
+++	if (pdata->ledb_max_microamp)
+++		i_b = (pdata->ledb_max_microamp - LM3630A_I_MIN_UA) /
+++		      LM3630A_I_STEP_UA;
++ 
++ 	/*
++ 	 * "In a single string LED configuration the Feedback enable must be
++@@ -110,11 +137,11 @@ static int lm3630a_chip_init(struct lm3630a_chip *pchip)
++ 	/* set Cofig. register */
++ 	rval |= lm3630a_update(pchip, REG_CONFIG, 0x1F, fb | pdata->pwm_ctrl);
++ 	/* set boost control */
++-	rval |= lm3630a_write(pchip, REG_BOOST, 0x38);
+++	rval |= lm3630a_write(pchip, REG_BOOST, boost);
++ 	/* set current A */
++-	rval |= lm3630a_update(pchip, REG_I_A, 0x1F, 0x1F);
+++	rval |= lm3630a_update(pchip, REG_I_A, 0x1F, i_a);
++ 	/* set current B */
++-	rval |= lm3630a_write(pchip, REG_I_B, 0x1F);
+++	rval |= lm3630a_write(pchip, REG_I_B, i_b);
++ 	/* set control */
++ 	rval |= lm3630a_update(pchip, REG_CTRL, 0x14, pdata->leda_ctrl);
++ 	rval |= lm3630a_update(pchip, REG_CTRL, 0x0B, pdata->ledb_ctrl);
++@@ -490,6 +517,16 @@ static int lm3630a_parse_bank(struct lm3630a_platform_data *pdata,
++ 			pdata->leda_max_brt = val;
++ 	}
++ 
+++	ret = fwnode_property_read_u32(node, "led-max-microamp", &val);
+++	if (!ret) {
+++		if (val < LM3630A_I_MIN_UA || val > LM3630A_I_MAX_UA)
+++			return -EINVAL;
+++		if (bank)
+++			pdata->ledb_max_microamp = val;
+++		else
+++			pdata->leda_max_microamp = val;
+++	}
+++
++ 	return 0;
++ }
++ 
++@@ -498,6 +535,21 @@ static int lm3630a_parse_node(struct lm3630a_chip *pchip,
++ {
++ 	int ret = -ENODEV, seen_led_sources = 0;
++ 	struct fwnode_handle *node;
+++	u32 val;
+++
+++	if (!device_property_read_u32(pchip->dev, "ti,ovp-microvolt", &val)) {
+++		switch (val) {
+++		case 16000000:
+++		case 24000000:
+++		case 32000000:
+++		case 40000000:
+++			pdata->ovp_microvolt = val;
+++			break;
+++		default:
+++			dev_err(pchip->dev, "invalid ti,ovp-microvolt %u\n", val);
+++			return -EINVAL;
+++		}
+++	}
++ 
++ 	device_for_each_child_node(pchip->dev, node) {
++ 		ret = lm3630a_parse_bank(pdata, node, &seen_led_sources);
++diff --git a/include/linux/platform_data/lm3630a_bl.h b/include/linux/platform_data/lm3630a_bl.h
++index a9997a752..2c04c338d 100644
++--- a/include/linux/platform_data/lm3630a_bl.h
+++++ b/include/linux/platform_data/lm3630a_bl.h
++@@ -46,6 +46,9 @@ enum lm3630a_ledb_ctrl {
++  *@pwm_ctrl      : pwm disable, bank a or b, active high or low
++  *@led_sinks     : current sinks with LEDs attached, BIT(0) = ILED1,
++  *                 BIT(1) = ILED2; 0 = both (feedback enabled for both)
+++ *@leda_max_microamp : bank a full-scale current, 5000~28250; 0 = 28250
+++ *@ledb_max_microamp : bank b full-scale current, 5000~28250; 0 = 28250
+++ *@ovp_microvolt : boost OVP, 16/24/32/40 V; 0 = 24 V
++  */
++ struct lm3630a_platform_data {
++ 
++@@ -64,6 +67,10 @@ struct lm3630a_platform_data {
++ 	enum lm3630a_pwm_ctrl pwm_ctrl;
++ 	/* current sinks in use */
++ 	unsigned int led_sinks;
+++	/* full-scale current and boost OVP */
+++	unsigned int leda_max_microamp;
+++	unsigned int ledb_max_microamp;
+++	unsigned int ovp_microvolt;
++ };
++ 
++ #endif /* __LINUX_LM3630A_H */
++-- 
++2.53.0
++
+diff --git a/device/testing/linux-postmarketos-qcom-apq8064/0008-ARM-dts-qcom-apq8064-htc-m7-add-the-sensor-I2C-bus-a.patch b/device/testing/linux-postmarketos-qcom-apq8064/0008-ARM-dts-qcom-apq8064-htc-m7-add-the-sensor-I2C-bus-a.patch
+new file mode 100644
+index 0000000..950e26d
+--- /dev/null
++++ b/device/testing/linux-postmarketos-qcom-apq8064/0008-ARM-dts-qcom-apq8064-htc-m7-add-the-sensor-I2C-bus-a.patch
+@@ -0,0 +1,142 @@
++From 3bac0bdaf578dbbea32c097c45ee01e6e5802290 Mon Sep 17 00:00:00 2001
++From: Alex <Christian-Alexander141@users.noreply.github.com>
++Date: Sat, 28 Nov 2026 15:29:19 +0100
++Subject: [PATCH 8/8] ARM: dts: qcom: apq8064-htc-m7: add the sensor I2C bus
++ and backlight
++
++Enable GSBI2, the bus the vendor kernel calls the sensor bus (TLMM 24
++and 25, 400 kHz, I2C plus the UART used for the headset one-wire
++remote), with the vendor's pad settings (8 mA, keeper).
++
++Describe the display backlight controller on it. The vendor kernel
++drives it as "pwm_i2c" at 0x36 without naming the part. Its init
++sequence (filter strength, configuration 0x09, boost 0x78, current
++0x14, control 0x04, brightness 0xff) is the recommended sequence of the
++TI LM3630A datasheet (SNVS974B, 8.3.1), and the "PWM IC version" it
++reads from register 0x1f matches the LM3630A revision register (reset
++value 0x02). One string on ILED1, 20 mA full scale, 40 V OVP.
++
++The node stays disabled until the registers have been read on the
++phone. It must not be enabled without "backlight: lm3630a: Set
++full-scale current and OVP from firmware": the unpatched driver would
++program 28.25 mA full scale, 41 % above the vendor setting.
++
++Not yet tested on hardware.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ .../arm/boot/dts/qcom/qcom-apq8064-htc-m7.dts | 83 +++++++++++++++++++
++ 1 file changed, 83 insertions(+)
++
++diff --git a/arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7.dts b/arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7.dts
++index 6b7f7acde..c444c6766 100644
++--- a/arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7.dts
+++++ b/arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7.dts
++@@ -15,6 +15,7 @@
++ #include <dt-bindings/input/input.h>
++ #include <dt-bindings/mfd/qcom-rpm.h>
++ #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+++#include <dt-bindings/soc/qcom,gsbi.h>
++ 
++ #include "qcom-apq8064-v2.0.dtsi"
++ #include "pm8921.dtsi"
++@@ -130,6 +131,73 @@ key-volume-down {
++ 	};
++ };
++ 
+++/*
+++ * Sensor bus (I2C2_DATA_SENS/I2C2_CLK_SENS, TLMM 24/25). The vendor kernel
+++ * also ran the GSBI2 UART (TLMM 22/23) for the headset one-wire remote.
+++ * Devices on this bus in the vendor kernel: LM3630A backlight (0x36),
+++ * TPS61310 flash LED driver (0x33), PN544 NFC (0x28), CM3629 light and
+++ * proximity sensor (0x60), BMA250 accelerometer (0x18), AK8963 compass
+++ * (0x0d) and an R3GD20 or MPU-3050 gyroscope (0x68).
+++ */
+++&gsbi2 {
+++	qcom,mode = <GSBI_PROT_I2C_UART>;
+++
+++	status = "okay";
+++};
+++
+++&gsbi2_i2c {
+++	clock-frequency = <400000>;
+++
+++	status = "okay";
+++
+++	/*
+++	 * Display backlight, TI LM3630A (address 0x36: SEL tied to GND).
+++	 * Identified from the vendor kernel, which calls it "pwm_i2c": its
+++	 * init sequence is the datasheet's recommended one (SNVS974B, 8.3.1)
+++	 * register for register, and the "PWM IC version" it reads from
+++	 * register 0x1f is the LM3630A revision register (reset value 0x02).
+++	 * One LED string on ILED1, so bank A only. The vendor values are
+++	 * 20 mA full scale and 40 V OVP; the unpatched mainline driver
+++	 * programs 28.25 mA and 24 V, see "backlight: lm3630a: Set full-scale
+++	 * current and OVP from firmware".
+++	 *
+++	 * The vendor kernel also feeds the panel's CABC PWM output into the
+++	 * chip. Mainline leaves PWM disabled, so brightness is set over I2C
+++	 * only and does not depend on a panel driver.
+++	 *
+++	 * Disabled until the identification has been confirmed on the phone
+++	 * by reading the registers (FalloutOS docs/htc-m7/06-testplan.md).
+++	 */
+++	backlight: led-controller@36 {
+++		compatible = "ti,lm3630a";
+++		reg = <0x36>;
+++		enable-gpios = <&tlmm_pinmux 86 GPIO_ACTIVE_HIGH>;
+++		pinctrl-names = "default";
+++		pinctrl-0 = <&backlight_default>;
+++		ti,ovp-microvolt = <40000000>;
+++
+++		#address-cells = <1>;
+++		#size-cells = <0>;
+++
+++		status = "disabled";
+++
+++		led@0 {
+++			reg = <0>;
+++			led-sources = <0>;
+++			label = "lcd-backlight";
+++			led-max-microamp = <20000>;
+++			max-brightness = <255>;
+++			/*
+++			 * Exponential mapping (datasheet equation 2):
+++			 * I = 20 mA * 0.85^(44 - (code + 1) / 5.818).
+++			 * 208 gives 5.4 mA, close to the vendor default
+++			 * (code 255 at 69/255 PWM duty).
+++			 */
+++			default-brightness = <208>;
+++		};
+++	};
+++};
+++
++ &pm8921 {
++ 	interrupts-extended = <&tlmm_pinmux 74 IRQ_TYPE_LEVEL_LOW>;
++ };
++@@ -228,7 +296,22 @@ &usb1 {
++ 	status = "okay";
++ };
++ 
+++&i2c2_default_state {
+++	/* as in the vendor kernel (gpio_i2c_config, board-m7-gpiomux.c) */
+++	drive-strength = <8>;
+++	/delete-property/ bias-disable;
+++	bias-bus-hold;
+++};
+++
++ &tlmm_pinmux {
+++	/* BL_HW_EN, the LM3630A HWEN input */
+++	backlight_default: backlight-default-state {
+++		pins = "gpio86";
+++		function = "gpio";
+++		drive-strength = <2>;
+++		bias-disable;
+++	};
+++
++ 	gpio_keys_default: gpio-keys-default-state {
++ 		pins = "gpio11", "gpio26", "gpio77";
++ 		function = "gpio";
++-- 
++2.53.0
++
 diff --git a/device/testing/linux-postmarketos-qcom-apq8064/APKBUILD b/device/testing/linux-postmarketos-qcom-apq8064/APKBUILD
-index e9e5e44..cf17aa3 100644
+index e9e5e44..e14913b 100644
 --- a/device/testing/linux-postmarketos-qcom-apq8064/APKBUILD
 +++ b/device/testing/linux-postmarketos-qcom-apq8064/APKBUILD
 @@ -2,7 +2,7 @@ maintainer="Alexandre MINETTE <contact@alex-min.fr>"
@@ -318,7 +1112,7 @@ index e9e5e44..cf17aa3 100644
  _commit="9e4514751f87a2f2034c6707396794a74337866c"
  pkgdesc="Mainline Kernel fork for APQ8064 devices"
  url="https://github.com/apq8064-mainline/linux"
-@@ -34,14 +34,16 @@ makedepends="
+@@ -34,14 +34,23 @@ makedepends="
  	zstd
  "
  _config="config-$_flavor.$arch"
@@ -332,13 +1126,20 @@ index e9e5e44..cf17aa3 100644
 +	$pkgname-$_commit.tar.gz::https://github.com/apq8064-mainline/linux/archive/$_commit.tar.gz
  	$_config
 +	0001-ARM-dts-qcom-apq8064-add-HTC-One-M7-stage-1.patch
++	0002-ARM-decompressor-honour-linux-usable-memory-range-of.patch
++	0003-ARM-dts-qcom-apq8064-htc-m7-match-vendor-USB-PHY-and.patch
++	0004-dt-bindings-arm-qcom-Add-HTC-One-M7.patch
++	0005-dt-bindings-backlight-lm3630a-Add-OVP-and-full-scale.patch
++	0006-backlight-lm3630a-Enable-feedback-only-for-the-strin.patch
++	0007-backlight-lm3630a-Set-full-scale-current-and-OVP-fro.patch
++	0008-ARM-dts-qcom-apq8064-htc-m7-add-the-sensor-I2C-bus-a.patch
  "
 -builddir="$srcdir/linux-qcom-apq8064-v7.2"
 +builddir="$srcdir/linux-$_commit"
  
  prepare() {
  	default_prepare
-@@ -70,6 +72,7 @@ package() {
+@@ -70,6 +79,14 @@ package() {
  }
  
  sha512sums="
@@ -346,6 +1147,13 @@ index e9e5e44..cf17aa3 100644
 +5fd7d34875a8439d7cfc4a7b4ece33c2d6662a0aa123dc5640fbd13e109e7c992e1ecd874b93782d2e0c8d4e97cd827b2e77c3b06d027a7412287bddcdf372f3  linux-postmarketos-qcom-apq8064-9e4514751f87a2f2034c6707396794a74337866c.tar.gz
  a1b77bf63f8b2d68b6aab6f769599c0c2d09f1b6ddddf75dcafa3a1ce5cd00cf067fb2f3045d3816d511f4cb99afcf4a9683e9bc405e52ba638ef2afb7b13d3f  config-postmarketos-qcom-apq8064.armv7
 +bfa2bb394b63b57f0618637bd1e0f770502702bc33e115942c5805d6796bd5d60979b2438882e7cc35158533b070efad304814786780e716db585208ee51cd8a  0001-ARM-dts-qcom-apq8064-add-HTC-One-M7-stage-1.patch
++a794f034c5b44651bbc8f59b355a25b43442ce5e3e46810c224f3ff7a4c8b163d3069384935aae13933d3e33838f20754104f27a90c30ba93d66e21b8a28dbac  0002-ARM-decompressor-honour-linux-usable-memory-range-of.patch
++52fcb4083c54eded84327246966935505d5ff0d33c693ee56d58dbd21c758f9d8e43df3cc84f359e4dd246be732c006b8809ec6d5eff2cfe5adf97be97c2c60f  0003-ARM-dts-qcom-apq8064-htc-m7-match-vendor-USB-PHY-and.patch
++5062f14b9eba3fe945340823a3a8bf88f85269c5976f5b294037bc4d209de68dc1fa1660725c82043e72a3f0725870a4ea31983db36e89a845e1d4899028e26f  0004-dt-bindings-arm-qcom-Add-HTC-One-M7.patch
++06d8ff0c1a1f24f5c0713c3ad175d7b5564bfc6380a317a6c2a01dff8b21364954ae767452fd056f8492922d3de514fda665a9164a0ba8c61e630e39c59f223e  0005-dt-bindings-backlight-lm3630a-Add-OVP-and-full-scale.patch
++10ca99c107a4557bef34e9f171651a8216b8a9534aa5347fa15e5e84c05df30145b2a4f891682f06ff3c710dc3d345941a4c4cfcae9d93dcda7f55ee1d4bab67  0006-backlight-lm3630a-Enable-feedback-only-for-the-strin.patch
++db3d5ec5b19b105b85685befd28fc9d19ed4eb0fa3d4101239890ae3dda77b18abb982347b9bb1f03701f40c64c12aa221b79589ee5a745e33d7e3320f279f54  0007-backlight-lm3630a-Set-full-scale-current-and-OVP-fro.patch
++525a6120de97e491335c4c0a829052cc7d10b3393ee4bbd999910a8448c7e48162c772fc2da302aa9c7e738a547a0b9f5f3d4ee30410a27c86bd7d351ed880aa  0008-ARM-dts-qcom-apq8064-htc-m7-add-the-sensor-I2C-bus-a.patch
  "
 -- 
 2.53.0

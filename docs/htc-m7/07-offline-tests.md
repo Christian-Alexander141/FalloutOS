@@ -10,20 +10,22 @@ Hardware-Angabe gegen den HTC-Kernel.
 ```sh
 scripts/fetch-tools.sh        # einmal: QEMU (signaturgeprüft), apk.static
 devices/htc-m7/build.sh       # Kernel + boot.img
-devices/htc-m7/test.sh        # alle Tests dieses Dokuments (~1,5 min)
+devices/htc-m7/test.sh        # alle Tests dieses Dokuments (~2,5 min)
 ```
 
 ## 7.1 Ergebnisse
 
 | Test | Prüft | Ergebnis |
 |---|---|---|
-| `check-dts.py` | jede Reglerspannung, Versorgung, GPIO, Speicherbank, Lücke, RAM-Console und Ladeadresse im DTB gegen `board-m7*.c` des HTC-Kernels | 33 ok, 0 FAIL, 1 WARN (s. 7.3) |
-| `check-dts.py` gegen absichtlich verfälschten DTB | dass der Abgleich Fehler wirklich meldet | L5 auf 3,3 V gesetzt → FAIL, Exit 1 |
-| `make dtbs_check` | DTB gegen die Kernel-Bindings (dt-schema 2026.9) | 0 Meldungen (flo: 3, jflte: 16) |
+| `check-dts.py` | jede Reglerspannung, Versorgung, GPIO, Speicherbank, Lücke, RAM-Console und Ladeadresse, dazu Sensorbus und Backlight-IC, im DTB gegen `board-m7*.c` des HTC-Kernels | 43 ok, 0 FAIL, 1 WARN (s. 7.3) |
+| `check-dts.py` gegen absichtlich verfälschten DTB | dass der Abgleich Fehler wirklich meldet | L5 auf 3,3 V → FAIL; LM3630A aktiv ohne Stromgrenze → FAIL; 25 statt 20 mA → FAIL; jeweils Exit 1 |
+| `make dtbs_check` | DTB gegen die Kernel-Bindings (dt-schema 2026.9) | 0 Meldungen (flo: 3, jflte: 16); 30 mA bzw. 41 V im LM3630A-Knoten werden gemeldet |
+| `make dt_binding_check` | geändertes LM3630A-Binding (Patch 0005) inkl. Beispiele | 0 Meldungen |
 | `qemu-handoff.py` | hboot-Übergabe mit dem echten `boot.img` (s. 7.2) | PASS für ATAG_MEM `vendor`, `full`, `none` |
-| `qemu-stage1.py` | stage-1-Userspace in QEMU `virt` (s. 7.4) | 16/16 ok |
+| `qemu-stage1.py` | stage-1-Userspace in QEMU `virt` (s. 7.4) | 17/17 ok |
+| `qemu-lm3630a.py` | LM3630A-Treiber mit den Patches gegen eine emulierte Registerdatei (s. 7.6) | 6 Varianten, 47 ok |
 | AOSP `unpack_bootimg` | eigener Boot-Image-Packer gegen AOSP (mkbootimg @ `d2bb0af5`) | Kernel und Ramdisk bitgleich; Header identisch bis auf `second_addr` (s. 7.5) |
-| Reproduzierbarkeit | zwei Kernel-Builds in verschiedenen Verzeichnissen | `zImage-dtb` bitidentisch (`40a0169f…`) |
+| Reproduzierbarkeit | zwei Kernel-Builds in verschiedenen Verzeichnissen | `zImage-dtb` bitidentisch (`9a011f12…`, mit Patches 0001–0008), DTB und initramfs ebenso |
 
 ## 7.2 hboot-Übergabe in QEMU
 
@@ -78,6 +80,16 @@ die HTC-Werte probieren.
 
 Außerdem fehlte `htc,m7` in den Board-Bindings (`dtbs_check`); Patch 0004.
 
+Seit Patch 0008 prüft der Abgleich auch den Sensorbus und das Backlight-IC
+gegen `board-m7.c`, `board-m7-display.c` und `board-m7-gpiomux.c`: GSBI-Nummer,
+Adresse, Takt (400 kHz), Protokoll (I2C + UART), Pins und Pad-Werte (8 mA,
+Keeper), HWEN-GPIO und -Pad, die String-Belegung aus Control/Configuration der
+HTC-Init-Folge sowie Vollaussteuerung und OVP aus Current A und Boost Control.
+FAIL, wenn `led-max-microamp` fehlt oder über dem HTC-Wert liegt, wenn die OVP
+höher ist, oder wenn der Knoten ohne Patch 0007 aktiv ist. Gegenprobe:
+Knoten aktiv ohne `led-max-microamp` → FAIL „driver would program
+28.25 mA“; 25 mA statt 20 mA → FAIL; jeweils Exit 1.
+
 ## 7.4 stage-1-Userspace in QEMU virt
 
 Testkernel = Stufe-1-Kernel (gleicher Baum, gleiche Patches, gleiche Config)
@@ -92,7 +104,8 @@ Probe; `/init` bleibt PID 1 und läuft wie auf dem Telefon. Die ATAG-Liste aus
 Geprüft: Gadget an UDC gebunden, ACM + NCM, `usb0` = 172.16.42.1/24, udhcpd,
 telnetd, Host erhält 172.16.42.2, Telnet-Shell und serielle Shell führen
 Befehle aus, Probe liest Panel-Typ und Kommandozeile aus den ATAGs und fasst
-ohne laufende MDP-Takte kein MMIO an.
+ohne laufende MDP-Takte kein MMIO an und überspringt das Auslesen des
+Backlight-ICs, wenn es den GSBI2-Bus nicht gibt.
 
 Nicht getestet: der ChipIdea-UDC und die PHY des APQ8064 selbst.
 
@@ -104,7 +117,47 @@ schreibt 0, wenn es keine Second Stage gibt; `bootimg.py` schreibt wie das
 klassische `mkbootimg` Basis + Offset. Bei `second_size = 0` ignoriert
 hboot das Feld. Die SHA-1-ID ist identisch.
 
-## 7.6 Reproduzierbarkeit
+## 7.6 LM3630A-Treiber in QEMU vexpress
+
+`devices/htc-m7/scripts/qemu-lm3630a.py` (Testkernel:
+`build-qemu-lm3630a.sh`, gleicher Baum und gleiche Patches,
+`vexpress_defconfig` + `kernel/config/qemu-lm3630a-test.config`). QEMUs
+`vexpress-a15` hat einen I2C-Controller, den Linux treibt (`i2c-versatile`).
+Ein `at24c-eeprom` an 0x36 dient als Registerdatei des Chips: Was der
+Treiber schreibt, liest er zurück. `/init` schreibt zuerst einen
+Chipzustand hinein, lädt dann `lm3630a_bl.ko` und gibt alle Register nach dem
+Probe und nach zwei Helligkeitsänderungen aus. Der DT-Knoten ist der aus dem
+Telefon-DTB, ohne `enable-gpios`/`pinctrl` (gibt es auf vexpress nicht) und
+mit `status = "okay"`. Die Sollwerte stammen aus dem HTC-Kernel und dem
+Datenblatt, nicht aus dem Treiber.
+
+| Variante | Chipzustand vorher | Ergebnis nach dem Probe |
+|---|---|---|
+| M7-Knoten | Reset-Werte | Configuration 0x08, Boost 0x78, Current A 0x14, Control Bank A exponentiell, Filter 0x03, Brightness 208; danach 100 und 2 (< 4 schaltet ab); nie mehr als 20 mA, OVP immer 40 V |
+| M7-Knoten | Zustand nach HTC-Init | wie oben |
+| ohne neue Properties | Reset-Werte | Boost 0x38, Current A 0x1f: wie vor den Patches |
+| zwei Strings (`led-sources = <0 1>`) | Reset-Werte | Configuration 0x18 (Feedback beide, wie vorher), LED2 an Bank A |
+| `led-max-microamp = <30000>` | Reset-Werte | Probe abgelehnt, kein Register geschrieben |
+| `ti,ovp-microvolt = <41000000>` | Reset-Werte | Probe abgelehnt, kein Register geschrieben |
+
+Nebenbefund: Aus dem Reset-Zustand bleibt nach dem Probe das SLEEP-Bit
+gesetzt (Control 0xC4). Siehe [03-hardware.md](03-hardware.md#32-hintergrundbeleuchtung).
+
+Zwei Hürden im Testaufbau, beide in QEMU 11.1.3, nicht im Treiber:
+
+- Der physmap-Probe des leeren vexpress-NOR-Flashs hängt; der Testkernel
+  hat deshalb kein `CONFIG_MTD_PHYSMAP`.
+- Das `at24c`-Modell behält beim Setzen des Adresszeigers dessen alten Wert
+  (`cur = (cur << 8) | byte`). Mit 512 Byte (die Blockschicht nimmt nur
+  Vielfache von 512) landete so jeder zweite Zugriff in der oberen Hälfte. Der
+  Test nutzt deshalb 256 Byte ohne Backing-Datei und lädt den Zustand im Gast
+  vor, bevor der Treiber geladen wird.
+
+Nicht getestet: der echte Chip (Timing, HWEN, LED-String), der
+GSBI2/QUP-Controller und ob am Telefon wirklich ein LM3630A sitzt. Das
+zeigt erst das Auslesen in T1.
+
+## 7.7 Reproduzierbarkeit
 
 Die Build-ID des Kernels hing vom Build-Verzeichnis ab (DWARF
 `DW_AT_comp_dir`). `build-kernel.sh` setzt jetzt

@@ -99,6 +99,8 @@ check "probe reads hboot cmdline" grep -q 'cmdline: .*androidboot.mode=normal' $
 check "probe skips MDP MMIO without clocks" \
 	grep -q 'skipped: MDP clocks not confirmed running' $p
 check "probe lists the UDC" grep -q dummy_udc.0 $p
+check "probe skips the backlight read-out without GSBI2" \
+	grep -q 'GSBI2 I2C adapter not found' $p
 
 echo "----- /run/m7-probe.txt (head)"
 sed -n '1,60p' $p

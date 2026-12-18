@@ -1,4 +1,4 @@
-From 43ba8bd65116fff835db8842e2e5aa40921b9617 Mon Sep 17 00:00:00 2001
+From ead682308d18ce0944e807aa02d6cbb0f7f81ab3 Mon Sep 17 00:00:00 2001
 From: Alex <Christian-Alexander141@users.noreply.github.com>
 Date: Fri, 27 Nov 2026 23:40:03 +0100
 Subject: [PATCH 2/3] device-htc-m7: move from archived to testing

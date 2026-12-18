@@ -12,7 +12,7 @@
 #  6. core/setup.sh (and devices/<device>/setup.sh) inside the rootfs
 #  7. mkinitfs (initramfs + boot-deploy) with the final fstab and cmdline
 #  8. clean up, fixed timestamps
-#  9. boot FS (FAT), root FS (ext4), MBR image
+#  9. boot FS (FAT), root FS (ext4), MBR image; Apple netboot payloads
 
 [ -n "${DEVICE:-}" ] || { echo "error: run scripts/pmos-image.sh" >&2; exit 1; }
 . "$(dirname "$0")/lib.sh"
@@ -174,12 +174,55 @@ dd if="$OUT/boot.vfat" of="$img" bs=1M seek="$IMAGE_BOOT_START_MIB" conv=notrunc
 dd if="$OUT/root.ext4" of="$img" bs=1M seek="$root_start_mib" conv=notrunc,sparse status=none
 rm -f "$OUT/boot.vfat" "$OUT/root.ext4"
 
-# boot files for the QEMU test (QEMU loads kernel/dtb/initramfs itself)
+# Boot files for the QEMU test or for the Apple payload writer.
 rm -rf "$OUT/boot"
 mkdir -p "$OUT/boot"
-for f in falloutos-Image initramfs cmdline.txt config.txt usercfg.txt bcm2837-rpi-3-b.dtb; do
-	[ -f "$BOOTSTAGE/$f" ] && cp "$BOOTSTAGE/$f" "$OUT/boot/"
-done
+if [ "$DEVICE_BUILD" = pmos-apple-netboot ]; then
+	[ -n "${DEVICE_DTBS:-}" ] || die "$DEVICE has no DEVICE_DTBS"
+	[ -n "${DEVICE_DTB_COMPATIBLES:-}" ] || die "$DEVICE has no DEVICE_DTB_COMPATIBLES"
+	for f in vmlinuz initramfs cmdline.txt; do
+		[ -f "$BOOTSTAGE/$f" ] || die "Apple boot file missing: $BOOTSTAGE/$f"
+		cp "$BOOTSTAGE/$f" "$OUT/boot/"
+	done
+	# Build repeated --dtb/--compatible arguments. Device-tree paths are
+	# deliberately whitespace-free, as are the compatible strings.
+	set --
+	for dtb in $DEVICE_DTBS; do
+		dtb_file=${dtb##*/}.dtb
+		[ -f "$BOOTSTAGE/$dtb_file" ] || die "Apple boot file missing: $BOOTSTAGE/$dtb_file"
+		cp "$BOOTSTAGE/$dtb_file" "$OUT/boot/"
+		set -- "$@" --dtb "$OUT/boot/$dtb_file"
+	done
+	for compatible in $DEVICE_DTB_COMPATIBLES; do
+		set -- "$@" --compatible "$compatible"
+	done
+	for kind in raw macho; do
+		case $kind in
+		raw)
+			m1n1=$R/usr/share/m1n1/m1n1-idevice.bin
+			payload=$OUT/m1n1-linux.bin
+			;;
+		macho)
+			m1n1=$R/usr/share/m1n1/m1n1-idevice.macho
+			payload=$OUT/m1n1-linux.macho
+			;;
+		esac
+		python3 -I "$REPO/scripts/m1n1-payload.py" --format "$kind" \
+			--m1n1 "$m1n1" --kernel "$OUT/boot/vmlinuz" \
+			--initramfs "$OUT/boot/initramfs" --cmdline "$OUT/boot/cmdline.txt" \
+			"$@" --output "$payload"
+	done
+	(cd "$OUT" && sha256sum m1n1-linux.bin > m1n1-linux.bin.sha256 && \
+		sha256sum m1n1-linux.macho > m1n1-linux.macho.sha256)
+else
+	# QEMU loads the Pi kernel, DTB and initramfs itself.
+	for f in falloutos-Image initramfs cmdline.txt config.txt usercfg.txt bcm2837-rpi-3-b.dtb; do
+		[ -f "$BOOTSTAGE/$f" ] && cp "$BOOTSTAGE/$f" "$OUT/boot/"
+	done
+fi
 
 (cd "$OUT" && sha256sum "$(basename "$img")" > "$(basename "$img").sha256" && cat "$(basename "$img").sha256")
 msg "image: $img"
+if [ "$DEVICE_BUILD" = pmos-apple-netboot ]; then
+	msg "m1n1 payloads: $OUT/m1n1-linux.bin and $OUT/m1n1-linux.macho"
+fi

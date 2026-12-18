@@ -1,0 +1,162 @@
+From 3afbe79b091d118b39be99232fc90895fe68bce9 Mon Sep 17 00:00:00 2001
+From: Alex <Christian-Alexander141@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 15:25:17 +0100
+Subject: [PATCH 7/8] backlight: lm3630a: Set full-scale current and OVP from
+ firmware
+
+The driver always programs a full-scale current of 28.25 mA (code 0x1F)
+for both banks and an OVP threshold of 24 V (Boost Control 0x38). Boards
+whose LEDs are specified for less current are overdriven at high
+brightness, and boards with LED strings above 24 V hit OVP.
+
+One such board is the HTC One (M7): its vendor kernel initialises the
+chip with 20 mA full scale and 40 V OVP (Current A 0x14, Boost Control
+0x78), the example values of the datasheet's recommended initialization
+sequence.
+
+Read led-max-microamp per bank and ti,ovp-microvolt. The current is
+rounded down to the next 0.75 mA step, so the chip never exceeds the
+given maximum. Without the properties nothing changes.
+
+Datasheet: TI SNVS974B, 7.3.1.11 (equation 1), 7.3.3.1, 8.3.1.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/video/backlight/lm3630a_bl.c     | 58 ++++++++++++++++++++++--
+ include/linux/platform_data/lm3630a_bl.h |  7 +++
+ 2 files changed, 62 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/video/backlight/lm3630a_bl.c b/drivers/video/backlight/lm3630a_bl.c
+index 8fbd5c50c..31407c9dc 100644
+--- a/drivers/video/backlight/lm3630a_bl.c
++++ b/drivers/video/backlight/lm3630a_bl.c
+@@ -13,6 +13,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/regmap.h>
+ #include <linux/gpio/consumer.h>
++#include <linux/property.h>
+ #include <linux/pwm.h>
+ #include <linux/platform_data/lm3630a_bl.h>
+ 
+@@ -44,6 +45,16 @@
+ #define LM3630A_FB_EN_A		BIT(3)
+ #define LM3630A_FB_EN_B		BIT(4)
+ 
++/* Boost Control register: OVP 24 V, OCP 1.2 A, 500 kHz */
++#define LM3630A_BOOST_DEFAULT	0x38
++#define LM3630A_BOOST_OVP_SHIFT	5
++#define LM3630A_BOOST_OVP_MASK	(0x3 << LM3630A_BOOST_OVP_SHIFT)
++
++/* Full-scale current: 5 mA + code x 0.75 mA, code 0..31 */
++#define LM3630A_I_MIN_UA	5000
++#define LM3630A_I_STEP_UA	750
++#define LM3630A_I_MAX_UA	(LM3630A_I_MIN_UA + 0x1F * LM3630A_I_STEP_UA)
++
+ struct lm3630a_chip {
+ 	struct device *dev;
+ 	struct delayed_work work;
+@@ -90,6 +101,22 @@ static int lm3630a_chip_init(struct lm3630a_chip *pchip)
+ 	int rval;
+ 	struct lm3630a_platform_data *pdata = pchip->pdata;
+ 	unsigned int fb = LM3630A_FB_EN_A | LM3630A_FB_EN_B;
++	unsigned int boost = LM3630A_BOOST_DEFAULT;
++	unsigned int i_a = 0x1F, i_b = 0x1F;
++
++	/* 16, 24, 32 or 40 V; checked when parsing */
++	if (pdata->ovp_microvolt) {
++		boost &= ~LM3630A_BOOST_OVP_MASK;
++		boost |= (pdata->ovp_microvolt / 8000000 - 2)
++			 << LM3630A_BOOST_OVP_SHIFT;
++	}
++	/* round down: never exceed the requested maximum */
++	if (pdata->leda_max_microamp)
++		i_a = (pdata->leda_max_microamp - LM3630A_I_MIN_UA) /
++		      LM3630A_I_STEP_UA;
++	if (pdata->ledb_max_microamp)
++		i_b = (pdata->ledb_max_microamp - LM3630A_I_MIN_UA) /
++		      LM3630A_I_STEP_UA;
+ 
+ 	/*
+ 	 * "In a single string LED configuration the Feedback enable must be
+@@ -110,11 +137,11 @@ static int lm3630a_chip_init(struct lm3630a_chip *pchip)
+ 	/* set Cofig. register */
+ 	rval |= lm3630a_update(pchip, REG_CONFIG, 0x1F, fb | pdata->pwm_ctrl);
+ 	/* set boost control */
+-	rval |= lm3630a_write(pchip, REG_BOOST, 0x38);
++	rval |= lm3630a_write(pchip, REG_BOOST, boost);
+ 	/* set current A */
+-	rval |= lm3630a_update(pchip, REG_I_A, 0x1F, 0x1F);
++	rval |= lm3630a_update(pchip, REG_I_A, 0x1F, i_a);
+ 	/* set current B */
+-	rval |= lm3630a_write(pchip, REG_I_B, 0x1F);
++	rval |= lm3630a_write(pchip, REG_I_B, i_b);
+ 	/* set control */
+ 	rval |= lm3630a_update(pchip, REG_CTRL, 0x14, pdata->leda_ctrl);
+ 	rval |= lm3630a_update(pchip, REG_CTRL, 0x0B, pdata->ledb_ctrl);
+@@ -490,6 +517,16 @@ static int lm3630a_parse_bank(struct lm3630a_platform_data *pdata,
+ 			pdata->leda_max_brt = val;
+ 	}
+ 
++	ret = fwnode_property_read_u32(node, "led-max-microamp", &val);
++	if (!ret) {
++		if (val < LM3630A_I_MIN_UA || val > LM3630A_I_MAX_UA)
++			return -EINVAL;
++		if (bank)
++			pdata->ledb_max_microamp = val;
++		else
++			pdata->leda_max_microamp = val;
++	}
++
+ 	return 0;
+ }
+ 
+@@ -498,6 +535,21 @@ static int lm3630a_parse_node(struct lm3630a_chip *pchip,
+ {
+ 	int ret = -ENODEV, seen_led_sources = 0;
+ 	struct fwnode_handle *node;
++	u32 val;
++
++	if (!device_property_read_u32(pchip->dev, "ti,ovp-microvolt", &val)) {
++		switch (val) {
++		case 16000000:
++		case 24000000:
++		case 32000000:
++		case 40000000:
++			pdata->ovp_microvolt = val;
++			break;
++		default:
++			dev_err(pchip->dev, "invalid ti,ovp-microvolt %u\n", val);
++			return -EINVAL;
++		}
++	}
+ 
+ 	device_for_each_child_node(pchip->dev, node) {
+ 		ret = lm3630a_parse_bank(pdata, node, &seen_led_sources);
+diff --git a/include/linux/platform_data/lm3630a_bl.h b/include/linux/platform_data/lm3630a_bl.h
+index a9997a752..2c04c338d 100644
+--- a/include/linux/platform_data/lm3630a_bl.h
++++ b/include/linux/platform_data/lm3630a_bl.h
+@@ -46,6 +46,9 @@ enum lm3630a_ledb_ctrl {
+  *@pwm_ctrl      : pwm disable, bank a or b, active high or low
+  *@led_sinks     : current sinks with LEDs attached, BIT(0) = ILED1,
+  *                 BIT(1) = ILED2; 0 = both (feedback enabled for both)
++ *@leda_max_microamp : bank a full-scale current, 5000~28250; 0 = 28250
++ *@ledb_max_microamp : bank b full-scale current, 5000~28250; 0 = 28250
++ *@ovp_microvolt : boost OVP, 16/24/32/40 V; 0 = 24 V
+  */
+ struct lm3630a_platform_data {
+ 
+@@ -64,6 +67,10 @@ struct lm3630a_platform_data {
+ 	enum lm3630a_pwm_ctrl pwm_ctrl;
+ 	/* current sinks in use */
+ 	unsigned int led_sinks;
++	/* full-scale current and boost OVP */
++	unsigned int leda_max_microamp;
++	unsigned int ledb_max_microamp;
++	unsigned int ovp_microvolt;
+ };
+ 
+ #endif /* __LINUX_LM3630A_H */
+-- 
+2.53.0
+

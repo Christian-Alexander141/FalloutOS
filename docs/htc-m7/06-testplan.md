@@ -19,7 +19,10 @@ devices/htc-m7/build.sh && devices/htc-m7/test.sh
 ```
 
 Müssen bestehen: DTS-Abgleich ohne FAIL, hboot-Übergabe in QEMU für alle
-drei ATAG-Varianten, stage-1-Userspace in QEMU. Was sie abdecken und was
+drei ATAG-Varianten, stage-1-Userspace in QEMU, LM3630A-Treiber in QEMU.
+Nach einer Änderung an Patches, Config oder initramfs vorher die Testkernel neu
+bauen (`build-qemu.sh`, `build-qemu-lm3630a.sh`); `test.sh` baut sie nur, wenn
+sie fehlen. Was die Tests abdecken und was
 nicht: [07-offline-tests.md](07-offline-tests.md). Stand 2026-11-28: alle
 bestanden.
 
@@ -61,7 +64,17 @@ cat /run/m7-probe.txt          # auf dem Gerät
 ```
 
 Inhalt: hboot-ATAGs (Panel-Typ, RAM-Bänke, Cmdline), MDP4-Scan-out-Register
-(nur wenn die MDP-Takte laufen), `/proc/iomem`, dmesg, pstore.
+(nur wenn die MDP-Takte laufen), Register des Backlight-ICs (nur gelesen),
+`/proc/iomem`, dmesg, pstore.
+
+Backlight-IC auswerten (Abschnitt „backlight controller“ im Bericht):
+
+| Ergebnis | Bedeutung |
+|---|---|
+| `reg 0x1f = 0x02` (oder 0x01), 0x01/0x02/0x05 wie vom HTC-Kernel (0x09/0x78/0x14) oder Reset-Werte (0x18/0x38/0x1f) | LM3630A bestätigt; Knoten darf in Stufe 1b an |
+| andere Werte in 0x1f, unplausible Werte | anderes IC: Knoten bleibt aus, Befund melden |
+| `Error`/NACK bei allen Registern | nichts an 0x36 (oder HWEN aus): Knoten bleibt aus |
+| `GSBI2 I2C adapter not found` | Bus nicht gestartet: dmesg nach `qup`/`gsbi` durchsuchen |
 
 Mögliche Ergebnisse:
 
@@ -124,3 +137,10 @@ in den DTS:
 
 Erfolgskriterium Meilenstein 1: Kernelmeldungen und Shell-Prompt auf dem
 Display (tty1), Eingabe über die USB-Shell.
+
+Backlight (nur wenn T1 den LM3630A bestätigt hat): im DTS beim Knoten
+`led-controller@36` `status = "disabled"` entfernen, dann `devices/htc-m7/test.sh`
+(der DTS-Abgleich prüft 20 mA, 40 V und dass Patch 0007 dabei ist) und wieder
+nur im RAM booten (T1). Danach steuert
+`/sys/class/backlight/lcd-backlight/brightness` (0–255) die Helligkeit; 0–3
+schaltet den String ab.

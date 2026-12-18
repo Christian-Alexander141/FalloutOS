@@ -1,6 +1,6 @@
 # FalloutOS – Architektur
 
-Stand: 2026-11-28.
+Stand: 2026-12-18.
 
 FalloutOS besteht aus einem **Core**, der auf jedem Gerät identisch ist, und
 einer **Geräteschicht** pro Gerät, die nur Hardwarekonfiguration enthält. Der
@@ -25,7 +25,8 @@ scripts/                    gerätunabhängige Werkzeuge
   build.sh, test.sh         alle oder ausgewählte Geräte bauen/testen
   fetch-tools.sh            apk.static, Schlüssel, QEMU (alles signaturgeprüft)
   pmos-lock.py              Paketsatz auflösen und pinnen
-  pmos-image.sh             Rootfs + SD-Karten-Image ohne Root
+  pmos-image.sh             Rootfs + SD-/NBD-Image ohne Root
+  m1n1-payload.py           Apple-Payloads bauen und byteweise prüfen
 sources.lock                gemeinsame gepinnte Eingaben
 ```
 
@@ -35,6 +36,8 @@ Geräte heute:
 |---|---|---|---|
 | Raspberry Pi 3 Model B | `rpi3b` | `pmos-sdcard` (gemeinsamer Image-Builder) | Image gebaut, bitidentisch reproduzierbar, in QEMU raspi3b getestet; Hardware offen. [rpi3b/README.md](rpi3b/README.md) |
 | HTC One (M7) | `htc-m7` | `bringup` (Stufe 1: Kernel + initramfs als `boot.img`) | offline getestet; Hardware offen. [htc-m7/README.md](htc-m7/README.md) |
+| Apple iPhone 6s | `apple-n71` | `pmos-apple-netboot` (NBD + m1n1, 16K) | Build und Offline-Tests bestanden; Hardware offen. [apple-n71/README.md](apple-n71/README.md) |
+| Apple iPhone 5s | `apple-n51` | `pmos-apple-netboot` (NBD + m1n1, 4K) | Build und Offline-Tests bestanden; Hardware offen. [apple-n51/README.md](apple-n51/README.md) |
 
 ## Ablauf beim Booten (Core)
 
@@ -54,6 +57,12 @@ Geräte heute:
      sonst nichts
 4. Nach dem Autologin startet `/etc/profile.d/falloutos-session.sh` auf der
    Hauptkonsole die **Session** `/usr/libexec/falloutos/session`.
+
+Bei `pmos-apple-netboot` kommt vor Schritt 1 der pmOS-Netboot-Hook zum Zug:
+Er stellt das USB-Netzwerk her, verbindet `/dev/nbd0` mit dem Host und mountet
+die Partitionen des bereitgestellten Images. Die Apple-Images werden daher
+nicht geflasht und die Root-Partition nicht vergrößert. Der Boot ist tethered;
+nach einem Neustart sind DFU/PongoOS, m1n1 und der NBD-Server erneut nötig.
 
 ## Geräteerkennung
 
@@ -85,6 +94,13 @@ ersten beiden):
 | `FALLOUTOS_CONSOLE_FONT` | kbd-Schrift | – | `ter-v32n` (vorläufig) |
 | `FALLOUTOS_KEYMAP` | kbd-Belegung | – | – |
 | `FALLOUTOS_FBCON_ROTATE` | fbcon-Drehung | – | – |
+
+Die Apple-Profile ergänzen die Tabelle nicht um gerätespezifische Core-Logik:
+`apple-n71` matcht `apple,n71 apple,n71m`, `apple-n51` matcht
+`apple,n51 apple,n53`. Beide nutzen `tty1` für die Hauptsession und
+`ttySAC0:115200` für die serielle Konsole. `FALLOUTOS_INPUT=touch` bezeichnet
+hier die Geräteklasse für eine spätere UI, nicht einen bereits funktionierenden
+Touchscreen-Treiber.
 
 ## Schnittstelle für fallout-ui
 
@@ -121,6 +137,7 @@ in `wheel` (kein sudo/doas ohne vorher gesetztes Passwort). Gruppen: `audio`,
 ```sh
 scripts/fetch-tools.sh      # einmal
 scripts/pmos-lock.py rpi3b  # nur zum Aktualisieren der Pakete
+scripts/pmos-lock.py apple-n71  # ebenso für apple-n51
 scripts/build.sh [gerät…]   # alle oder ausgewählte Geräte
 scripts/test.sh [core|gerät…]
 ```
@@ -148,6 +165,13 @@ Schnappschuss `work/cache/apk/` (aufbewahren oder archivieren). Neu auflösen
 (`pmos-lock.py`) ist ein bewusster Schritt, dessen Ergebnis als geänderte
 `packages.lock` sichtbar wird.
 
+Standardmäßig liegt der Schnappschuss unter `work/cache/apk/<arch>/`. Ein Gerät
+kann mit `APK_SNAP_DIR=<name>` in `device.conf` einen eigenen Pfad
+`work/cache/apk/<name>/` wählen. Das nutzen beide Apple-Geräte, damit das
+Auflösen ihrer aktuellen Paketindizes die älteren Pi-Locks und deren
+Offline-Schnappschuss nicht verändert. `APK_SNAP_DIR` ist ein einfacher
+Verzeichnisname ohne `/`.
+
 ## Ein Gerät hinzufügen
 
 1. `devices/<codename>/device.conf` (Architektur, `DEVICE_BUILD`, Layout)
@@ -155,6 +179,28 @@ Schnappschuss `work/cache/apk/` (aufbewahren oder archivieren). Neu auflösen
 3. `packages` (Kernel, Firmware), gegebenenfalls `rootfs/`, `boot/`, `setup.sh`
 4. `scripts/pmos-lock.py <codename>`, dann `scripts/build.sh <codename>`
 5. `test.sh` mit dem, was sich ohne Gerät prüfen lässt
+
+## Apple iPhone 6s und 5s: Netboot-Backend
+
+`pmos-apple-netboot` verwendet denselben rootless Rootfs- und Image-Builder wie
+`pmos-sdcard`. Das Ergebnis ist ein MBR-Image mit `pmOS_boot` und `pmOS_root`,
+das der Host über NBD bereitstellt, sowie `m1n1-linux.bin` für PongoOS und
+`m1n1-linux.macho` für remote_boot. Es ist kein Image für den internen
+Flash-Speicher. `scripts/m1n1-payload.py` prüft Kernel, gzip-/xz-initramfs,
+DTB-Compatibles und Kommandozeile und baut beide Payload-Formate reproduzierbar.
+
+Die Device-Tree-Listen enthalten alle Varianten des jeweiligen Modells:
+
+| FalloutOS-Codename | Modell | DTBs / Compatibles | Kernel |
+|---|---|---|---|
+| `apple-n71` | iPhone 6s | `s8000-n71`/`apple,n71`, `s8003-n71m`/`apple,n71m` | `linux-postmarketos-apple-16k` |
+| `apple-n51` | iPhone 5s | `s5l8960x-n51`/`apple,n51`, `s5l8960x-n53`/`apple,n53` | `linux-postmarketos-apple-4k` |
+
+m1n1 wählt aus den angehängten DTBs anhand des ADT-`target-type` aus. Der Core
+bleibt unverändert; die Profile und die Kernel-Kommandozeile
+`falloutos.device=<codename>` sorgen für die Erkennung. Die Offline-Tests
+prüfen Image- und Payload-Hashes sowie beide Payloads byteweise. Ein
+Apple-QEMU- oder Hardwaretest ist damit nicht ersetzt.
 
 ## HTC One M7 später integrieren
 

@@ -5,6 +5,8 @@
 #   * hboot ATAG list (panel type, memory banks, command line)
 #   * MDP4 scan-out state left by hboot (address, size, stride, format)
 #   * kernel view of memory, clocks and devices
+#   * backlight controller registers (I2C reads only), to confirm it is
+#     the TI LM3630A before its driver is enabled
 #
 # MMIO is only read when the MDP clocks are confirmed running; reading an
 # unclocked register hangs the bus and resets the phone. FORCE=1 overrides.
@@ -136,6 +138,27 @@ if [ $mdp_ok -eq 1 ] || [ "$FORCE" = 1 ]; then
 	echo "  bytes per pixel: $(($stride / ($w > 0 ? $w : 1)))"
 else
 	echo "skipped: MDP clocks not confirmed running (FORCE=1 to override)"
+fi
+
+# Register reads only (SMBus "read byte data"), the same access the vendor
+# kernel makes when it reads the revision register at boot. The DT node is
+# disabled, so no driver owns the device.
+section "backlight controller (GSBI2 I2C 0x36, read-only)"
+bus=""
+for a in /sys/bus/i2c/devices/i2c-*; do
+	case $(readlink -f "$a") in
+	*/124a0000.i2c/*) bus=${a##*/i2c-} ;;
+	esac
+done
+if [ -z "$bus" ]; then
+	echo "GSBI2 I2C adapter not found"
+else
+	echo "adapter i2c-$bus"
+	for r in 0x00 0x01 0x02 0x03 0x05 0x06 0x1f 0x50; do
+		echo "reg $r = $(i2cget -y "$bus" 0x36 "$r" b 2>&1)"
+	done
+	echo "LM3630A: 0x1f (revision) reads 0x02 after reset; the vendor"
+	echo "init leaves 0x01=0x09 0x02=0x78 0x05=0x14 (docs/htc-m7/03-hardware.md)"
 fi
 
 section "devices"

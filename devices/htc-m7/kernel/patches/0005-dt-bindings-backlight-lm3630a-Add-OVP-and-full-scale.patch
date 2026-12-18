@@ -1,0 +1,75 @@
+From c4ce5dab353ef1de3016b782b268013fd8f74fb1 Mon Sep 17 00:00:00 2001
+From: Alex <Christian-Alexander141@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 15:23:30 +0100
+Subject: [PATCH 5/8] dt-bindings: backlight: lm3630a: Add OVP and full-scale
+ current
+
+The driver programs the boost overvoltage protection to 24 V and the
+full-scale current of both banks to 28.25 mA, the maximum. Boards with
+longer LED strings need a higher OVP threshold, and boards whose LEDs
+are rated below 28.25 mA must not be driven at full scale.
+
+Describe both: ti,ovp-microvolt (16, 24, 32 or 40 V, as in the
+datasheet's Boost Control register) and the common led-max-microamp per
+bank (5 mA to 28.25 mA, ILED_FULLSCALE = 5 mA + code x 0.75 mA).
+
+Datasheet: TI SNVS974B, 7.3.1.11, 7.3.3.1, 7.6.2 (tables 6 and 9).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../leds/backlight/lm3630a-backlight.yaml      | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/leds/backlight/lm3630a-backlight.yaml b/Documentation/devicetree/bindings/leds/backlight/lm3630a-backlight.yaml
+index 3c9b4054e..c5f2ce4dc 100644
+--- a/Documentation/devicetree/bindings/leds/backlight/lm3630a-backlight.yaml
++++ b/Documentation/devicetree/bindings/leds/backlight/lm3630a-backlight.yaml
+@@ -33,6 +33,13 @@ properties:
+     description: GPIO to use to enable/disable the backlight (HWEN pin).
+     maxItems: 1
+ 
++  ti,ovp-microvolt:
++    description: |
++      Overvoltage protection threshold of the boost converter. Boards whose
++      LED strings need more than 24 V must raise it.
++    default: 24000000
++    enum: [16000000, 24000000, 32000000, 40000000]
++
+ required:
+   - compatible
+   - reg
+@@ -77,6 +84,15 @@ patternProperties:
+         minimum: 0
+         maximum: 255
+ 
++      led-max-microamp:
++        description: |
++          Full-scale current of the control bank, i.e. the LED current at
++          brightness 255. The chip supports 5 mA to 28.25 mA in steps of
++          0.75 mA; values in between are rounded down. Without this
++          property the full-scale current is 28.25 mA.
++        minimum: 5000
++        maximum: 28250
++
+       ti,linear-mapping-mode:
+         description: |
+           Enable linear mapping mode. If disabled, then it will use exponential
+@@ -123,6 +139,7 @@ examples:
+         led-controller@38 {
+                 compatible = "ti,lm3630a";
+                 reg = <0x38>;
++                ti,ovp-microvolt = <32000000>;
+ 
+                 #address-cells = <1>;
+                 #size-cells = <0>;
+@@ -136,6 +153,7 @@ examples:
+                 led@1 {
+                         reg = <1>;
+                         default-brightness = <225>;
++                        led-max-microamp = <20000>;
+                         ti,linear-mapping-mode;
+                 };
+         };
+-- 
+2.53.0
+

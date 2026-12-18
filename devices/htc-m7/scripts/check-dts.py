@@ -437,6 +437,115 @@ def check_sdcc1_pads(root, phandles, storage_c):
            "vendor %s" % " ".join("%s %d" % kv for kv in sorted(want.items())))
 
 
+def c_array(text, name):
+    m = re.search(r"\b%s\[\d*\]\s*=\s*\{([^}]*)\}" % re.escape(name), text)
+    return [int(x, 0) for x in re.findall(r"0x[0-9a-fA-F]+|\d+", m.group(1))]
+
+
+def gpiomux_setting(text, name):
+    m = re.search(r"struct gpiomux_setting %s = \{(.*?)\};" % re.escape(name), text, re.S)
+    body = m.group(1)
+    return (re.search(r"GPIOMUX_FUNC_(\w+)", body).group(1),
+            int(re.search(r"GPIOMUX_DRV_(\d+)MA", body).group(1)),
+            re.search(r"GPIOMUX_PULL_(\w+)", body).group(1))
+
+
+def check_backlight(root, phandles, hdr, board_c, display_c, gpiomux_c, patches):
+    """GSBI2 sensor bus and the LM3630A (vendor: "pwm_i2c")."""
+    lm = find(root, lambda n: b"ti,lm3630a" in compatible(n))
+    if not lm:
+        report("info", "backlight LM3630A", "not described", "")
+        return
+    lm = lm[0]
+    i2c, gsbi = lm.parent, lm.parent.parent
+
+    # Bus: number, address, clock, GSBI protocol
+    m = re.search(r"(\w+GSBI(\d+)\w*_BUS_ID),\s*pwm_i2c_devices", board_c)
+    bus = int(m.group(2))
+    addr = int(re.search(r'I2C_BOARD_INFO\("pwm_i2c",\s*(0x[0-9a-fA-F]+)\s*>>\s*1\)',
+                         board_c).group(1), 16) >> 1
+    gsbi_base = {1: 0x12440000, 2: 0x12480000, 3: 0x16200000, 4: 0x16300000}[bus]
+    ok = gsbi.name == "gsbi@%x" % gsbi_base and lm.u32("reg")[0] == addr
+    report("ok" if ok else "FAIL", "LM3630A bus/address",
+           "%s/%s @%#x" % (gsbi.name, i2c.name, lm.u32("reg")[0]),
+           "vendor pwm_i2c on GSBI%d, %#x" % (bus, addr))
+    clk = int(re.search(r"i2c_qup_gsbi%d_pdata\s*=\s*\{[^}]*\.clk_freq\s*=\s*(\d+)" % bus,
+                        board_c).group(1))
+    got = i2c.u32("clock-frequency")
+    report("ok" if got and got[0] == clk else "WARN", "GSBI%d I2C clock" % bus,
+           "%s Hz" % (got[0] if got else "default"), "vendor clk_freq %d" % clk)
+    uart = re.search(r"&apq8064_device_uart_gsbi%d\b" % bus, board_c) is not None
+    want_mode = 6 if uart else 2            # GSBI_PROT_I2C_UART / GSBI_PROT_I2C
+    mode = gsbi.u32("qcom,mode")
+    report("ok" if mode and mode[0] == want_mode else "WARN", "GSBI%d protocol" % bus,
+           "qcom,mode %s" % (mode[0] if mode else "missing"),
+           "vendor registers %s" % ("I2C + UART" if uart else "I2C only"))
+
+    # Bus pads
+    state = phandles[i2c.u32("pinctrl-0")[0]]
+    pins = state.props["pins"].rstrip(b"\0").split(b"\0")
+    want_pins = [b"gpio%d" % hdr["I2C%d_DATA_SENS" % bus], b"gpio%d" % hdr["I2C%d_CLK_SENS" % bus]]
+    report("ok" if sorted(pins) == sorted(want_pins) else "FAIL", "GSBI%d I2C pins" % bus,
+           b" ".join(pins).decode(), "board-m7.h I2C%d_DATA_SENS/CLK_SENS" % bus)
+    func, ma, pull = gpiomux_setting(gpiomux_c, "gpio_i2c_config")
+    got_pull = ("KEEPER" if "bias-bus-hold" in state.props else
+                "UP" if "bias-pull-up" in state.props else "NONE")
+    got_ma = state.u32("drive-strength")[0]
+    report("ok" if (got_ma, got_pull) == (ma, pull) else "WARN", "GSBI%d I2C pads" % bus,
+           "%d mA, %s" % (got_ma, got_pull.lower()),
+           "vendor gpio_i2c_config %d mA, %s" % (ma, pull.lower()))
+
+    # HWEN
+    ctl, pin, flags = tlmm_pin(phandles, lm.props["enable-gpios"])
+    ok = pin == hdr["BL_HW_EN"] and not flags & 1 and ctl.name.startswith("pinctrl@800000")
+    report("ok" if ok else "FAIL", "LM3630A HWEN", "TLMM %d %s" % (pin, "low" if flags & 1
+                                                                    else "high"),
+           "board-m7.h BL_HW_EN = %d, set high" % hdr["BL_HW_EN"])
+    m = re.search(r"GPIO_CFG\(BL_HW_EN,\s*0,\s*GPIO_CFG_OUTPUT,\s*GPIO_CFG_(\w+),"
+                  r"\s*GPIO_CFG_(\d+)MA", display_c)
+    hwst = phandles[lm.u32("pinctrl-0")[0]]
+    got = (hwst.u32("drive-strength")[0], "bias-disable" in hwst.props)
+    report("ok" if got == (int(m.group(2)), m.group(1) == "NO_PULL") else "WARN",
+           "LM3630A HWEN pad", "%d mA, %s" % (got[0], "no pull" if got[1] else "pull"),
+           "vendor %s mA, %s" % (m.group(2), m.group(1).lower()))
+
+    # Electrical settings from the vendor init sequence (PWM IC >= A2)
+    init = dict(zip(c_array(display_c, "idx"), c_array(display_c, "val")))
+    leds = [c for c in lm.children.values() if c.name.startswith("led@")]
+    led0 = [c for c in leds if c.u32("reg")[0] == 0]
+    want_sinks = ([0] if init[0x01] & 0x08 else []) + ([1] if init[0x01] & 0x10 else [])
+    if init[0x00] & 0x01:                  # LED2_ON_A
+        want_sinks = [0, 1]
+    got_sinks = sorted(s for c in leds for s in (c.u32("led-sources") or c.u32("reg")))
+    report("ok" if got_sinks == want_sinks else "WARN", "LM3630A LED strings",
+           "sinks %s" % got_sinks,
+           "vendor Control %#04x, Configuration %#04x" % (init[0x00], init[0x01]))
+    want_ua = 5000 + (init[0x05] & 0x1F) * 750
+    got = led0[0].u32("led-max-microamp") if led0 else None
+    if got is None:
+        level, txt = "FAIL", "missing (driver would program 28.25 mA)"
+    else:
+        level = "ok" if got[0] == want_ua else "FAIL" if got[0] > want_ua else "WARN"
+        txt = "%d uA" % got[0]
+    report(level, "LM3630A full-scale current", txt,
+           "vendor Current A %#04x = %d uA" % (init[0x05], want_ua))
+    want_uv = (16, 24, 32, 40)[(init[0x02] >> 5) & 3] * 1000000
+    got = lm.u32("ti,ovp-microvolt")
+    got_uv = got[0] if got else 24000000
+    level = "ok" if got_uv == want_uv else "FAIL" if got_uv > want_uv else "WARN"
+    report(level, "LM3630A OVP", "%d V%s" % (got_uv // 1000000, "" if got else " (default)"),
+           "vendor Boost Control %#04x = %d V" % (init[0x02], want_uv // 1000000))
+
+    status = lm.props.get("status", b"okay").rstrip(b"\0").decode()
+    patched = any("backlight-lm3630a-Set-full-scale-current" in p.name for p in patches)
+    if status == "okay":
+        report("ok" if patched else "FAIL", "LM3630A enabled",
+               "driver patch %s" % ("present" if patched else "MISSING"),
+               "unpatched driver: 28.25 mA, 24 V")
+    else:
+        report("info", "LM3630A", status, "enable after the register read-out on the phone")
+
+
 def check_boot_addresses(lock, makefile_boot):
     v = dict(re.findall(r'^(BOOT_\w+)="([^"]*)"', lock, re.M))
     m = re.search(r"zreladdr-\$\(CONFIG_ARCH_APQ8064\)\s*:=\s*(0x[0-9a-fA-F]+)", makefile_boot)
@@ -478,6 +587,10 @@ def main():
     check_gpios(root, phandles, hdr)
     check_usb_phy(root, "\n".join(pre(mach / "board-m7.c")))
     check_sdcc1_pads(root, phandles, "\n".join(pre(mach / "board-m7-storage.c")))
+    check_backlight(root, phandles, hdr, "\n".join(pre(mach / "board-m7.c")),
+                    "\n".join(pre(mach / "board-m7-display.c")),
+                    "\n".join(pre(mach / "board-m7-gpiomux.c")),
+                    sorted((REPO / "devices/htc-m7/kernel/patches").glob("*.patch")))
     check_boot_addresses((REPO / "devices/htc-m7/sources.lock").read_text(),
                          (mach / "Makefile.boot").read_text())
 

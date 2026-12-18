@@ -26,7 +26,8 @@ setzt `unset_bl_level`, das Neuschreiben von `mode` löst über `set_par` einen 
 
 Die eigentliche Helligkeit schreibt `m7_set_backlight()`
 (`arch/arm/mach-msm/board-m7-display.c`) per DCS 0x51 ans Panel und
-konfiguriert zusätzlich einen PWM-IC per I2C (siehe [03-hardware.md](03-hardware.md)).
+konfiguriert zusätzlich den Backlight-Treiber-IC per I2C, einen TI LM3630A
+(siehe [03-hardware.md](03-hardware.md#32-hintergrundbeleuchtung)).
 
 ### b) Command-Mode-Panels brauchen für jedes Bild einen Anstoß
 

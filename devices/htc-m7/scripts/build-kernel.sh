@@ -27,14 +27,7 @@ CROSS_COMPILE=$TOOLCHAIN_DIR/$TOOLCHAIN_PREFIX
 	die "cross compiler missing, run scripts/fetch-sources.sh toolchain"
 
 # Pristine tree at the pinned commit plus our patches.
-[ -z "$(git -C "$KERNEL_SRC" status --porcelain)" ] ||
-	die "$KERNEL_SRC has local changes"
-git -C "$KERNEL_SRC" checkout -q -B falloutos-build "$KERNEL_COMMIT"
-for p in "$DEVICE_DIR"/kernel/patches/*.patch; do
-	msg "applying $(basename "$p")"
-	git -C "$KERNEL_SRC" -c user.name=falloutos -c user.email=build@falloutos \
-		-c commit.gpgsign=false am -q --committer-date-is-author-date "$p"
-done
+prepare_kernel_tree
 
 mkdir -p "$KERNEL_OBJ" "$OUT"
 cp "$PMAPORTS/$KERNEL_BASE_CONFIG" "$KERNEL_OBJ/.config.base"

@@ -1,4 +1,4 @@
-From 5c9a6747d278fb97475afa787518b4151d1d2c38 Mon Sep 17 00:00:00 2001
+From 0a07d42b48f8b7d54be7efb61d6a9365338c90f0 Mon Sep 17 00:00:00 2001
 From: Alex <Christian-Alexander141@users.noreply.github.com>
 Date: Fri, 27 Nov 2026 23:40:17 +0100
 Subject: [PATCH 3/3] device-htc-m7: switch to the mainline apq8064 kernel

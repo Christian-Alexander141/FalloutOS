@@ -1,0 +1,8 @@
+# FalloutOS apple-n51: generic pmOS/Nura Apple iDevice port (A7, 4K pages).
+# The kernel subpackage selects linux-postmarketos-apple-4k. The dev package
+# supplies m1n1-idevice.bin for the PongoOS raw payload; the base package
+# supplies the Mach-O variant, firmware and the generic device setup.
+device-apple-idevice
+device-apple-idevice-kernel-4k
+m1n1-apple-idevice-dev
+postmarketos-mkinitfs-hook-netboot
