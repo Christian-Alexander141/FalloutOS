@@ -1,0 +1,180 @@
+#!/bin/sh
+# FalloutOS demo UI -- a THROWAWAY test front end for the Raspberry Pi.
+#
+# This is not the real fallout-ui. It exists only so the retro menu can be
+# seen on real hardware before the real one is built. POSIX sh + ANSI only;
+# the Pi image has nothing else (no python, dialog or ncurses). It reads the
+# session contract from the environment (see core/.../session):
+#   FALLOUTOS_DEVICE  FALLOUTOS_DEVICE_NAME  FALLOUTOS_INPUT  FALLOUTOS_PROFILE
+#
+# Keys: arrows or j/k to move, 1-6 to jump, Enter to open, Q to quit.
+
+ESC=$(printf '\033')
+GREEN=$(printf '\033[1;32m')     # bright green
+DGREEN=$(printf '\033[0;32m')    # plain green
+REV=$(printf '\033[7m')          # selected row
+OFF=$(printf '\033[0m')
+CLEAR=$(printf '\033[2J\033[H')
+HIDE=$(printf '\033[?25l')
+SHOW=$(printf '\033[?25h')
+
+NAME=${FALLOUTOS_DEVICE_NAME:-Unbekanntes Gerät}
+CODE=${FALLOUTOS_DEVICE:-?}
+VER="BASTELSYSTEM v0.5 (Demo-UI)"
+
+# label|description, one per line. Labels follow the mockup.
+ENTRIES='PROJECTS|Eigene Programme und Skripte
+TOOLS|System und Hardware erkunden
+FILES|Dateien verwalten
+SETTINGS|Einstellungen anpassen
+DEVICE|Informationen zum Gerät
+TERMINAL|Shell öffnen'
+COUNT=$(printf '%s\n' "$ENTRIES" | wc -l)
+sel=1
+
+cleanup() { printf '%s%s%s' "$SHOW" "$OFF" "$CLEAR"; }
+trap 'cleanup; exit 0' INT TERM
+trap cleanup EXIT
+
+width() { W=$(stty size 2>/dev/null | cut -d' ' -f2); case $W in ''|*[!0-9]*) W=80 ;; esac
+	[ "$W" -gt 100 ] && W=100; }
+rule() { head -c "$W" /dev/zero | tr '\0' "$1"; }
+
+# pad STRING WIDTH: STRING padded with spaces to WIDTH (ignores color codes)
+pad() { p=$1; n=$2; while [ "${#p}" -lt "$n" ]; do p="$p "; done; printf '%s' "$p"; }
+
+read_key() {
+	KEY=
+	IFS= read -rsn1 c 2>/dev/null || { KEY=QUIT; return; }
+	case $c in
+	"$ESC")
+		IFS= read -rsn1 -t1 a 2>/dev/null
+		IFS= read -rsn1 -t1 b 2>/dev/null
+		case $a$b in
+		'[A') KEY=UP ;; '[B') KEY=DOWN ;; '') KEY=QUIT ;; *) KEY= ;;
+		esac ;;
+	'') KEY=ENTER ;;
+	[Qq]) KEY=QUIT ;;
+	[Jj]) KEY=DOWN ;;
+	[Kk]) KEY=UP ;;
+	[1-9]) KEY=NUM; num=$c ;;
+	*) KEY= ;;
+	esac
+}
+
+draw() {
+	width
+	printf '%s%s' "$CLEAR" "$GREEN"
+	rule '='; printf '\n'
+	left="  (( * ))   F A L L O U T   O S"
+	printf '%s%s%s\n' "$left" "$(pad '' $((W - ${#left} - ${#VER} - 2)))" "$VER"
+	rule '='; printf '\n'
+	stat="* ONLINE"
+	dev="  GERÄT: $NAME [$CODE]"
+	printf '%s%s%s\n' "$dev" "$(pad '' $((W - ${#dev} - ${#stat} - 2)))" "$stat"
+	rule '-'; printf '\n\n'
+	printf '   HAUPTMENÜ\n\n'
+	i=0
+	printf '%s\n' "$ENTRIES" | while IFS='|' read -r label desc; do
+		i=$((i + 1))
+		row="  [ $(pad "$label" 9)]  $desc"
+		if [ "$i" = "$sel" ]; then
+			printf '   %s>%s %s%s%s\n' "$GREEN" "$REV" "$(pad "$row" $((W - 6)))" "$OFF" ""
+		else
+			printf '   %s %s%s%s\n' "$DGREEN" " " "$row" "$OFF"
+		fi
+	done
+	printf '\n%s' "$GREEN"; rule '-'; printf '\n'
+	printf '  Pfeile / j k  wählen      ENTER  öffnen      Q  beenden\n'
+	rule '='; printf '%s\n' "$OFF"
+}
+
+# --- sub screens -------------------------------------------------------------
+
+head_screen() {
+	printf '%s%s' "$CLEAR" "$GREEN"; rule '='; printf '\n'
+	printf '  FALLOUT OS  >  %s\n' "$1"
+	rule '='; printf '%s\n\n' "$OFF"
+}
+pause() { printf '\n%s  [ Taste drücken für zurück ]%s' "$DGREEN" "$OFF"; read_key; }
+field() { printf '%s  %-22s%s %s\n' "$GREEN" "$1" "$OFF" "$2"; }
+
+screen_device() {
+	head_screen DEVICE
+	field "FalloutOS-Gerät:" "$NAME [$CODE]"
+	field "Eingabe:" "${FALLOUTOS_INPUT:-?}"
+	field "Profil:" "${FALLOUTOS_PROFILE:-?}"
+	det=$(sed -n 's/^FALLOUTOS_DETECTED_BY=//p' /run/falloutos/device.env 2>/dev/null | tr -d '"')
+	field "Erkannt über:" "${det:-?}"
+	model=$(tr -d '\000' < /proc/device-tree/model 2>/dev/null)
+	field "Device-Tree:" "${model:-?}"
+	field "Kernel:" "$(uname -sr)"
+	cpu=$(sed -n 's/^model name[[:space:]]*: //p;s/^Hardware[[:space:]]*: //p' /proc/cpuinfo 2>/dev/null | tail -1)
+	field "CPU:" "${cpu:-$(uname -m)}  ($(grep -c ^processor /proc/cpuinfo 2>/dev/null) Kerne)"
+	mem=$(awk '/MemTotal/{printf "%d MiB", $2/1024}' /proc/meminfo 2>/dev/null)
+	field "Speicher:" "${mem:-?}"
+	field "Läuft seit:" "$(uptime 2>/dev/null | sed 's/^ *//')"
+	pause
+}
+
+screen_tools() {
+	head_screen TOOLS
+	field "System:" "$(uname -a)"
+	field "Last (1/5/15 min):" "$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)"
+	printf '\n%s  Dateisysteme:%s\n' "$GREEN" "$OFF"
+	df -h 2>/dev/null | grep -vE '^(tmpfs|devtmpfs)' | head -6 | sed 's/^/    /'
+	printf '\n%s  Netzwerk:%s\n' "$GREEN" "$OFF"
+	ip -o addr 2>/dev/null | awk '{print "    "$2" "$4}' | head -5 || echo "    (ip fehlt)"
+	pause
+}
+
+screen_files() {
+	head_screen FILES
+	printf '%s  %s%s\n\n' "$DGREEN" "${HOME:-/root}" "$OFF"
+	ls -la "${HOME:-/root}" 2>/dev/null | head -15 | sed 's/^/    /'
+	printf '\n%s  (Demo: zeigt nur das Home-Verzeichnis.)%s' "$DGREEN" "$OFF"
+	pause
+}
+
+screen_demo() {
+	head_screen "$1"
+	printf '  %sNoch keine Funktion.%s\n\n' "$GREEN" "$OFF"
+	printf '  Dies ist eine Test-Oberfläche, damit das Menü auf echter\n'
+	printf '  Hardware sichtbar ist. Die richtige „%s“-Ansicht kommt\n' "$1"
+	printf '  mit der echten fallout-ui.\n'
+	pause
+}
+
+screen_terminal() {
+	printf '%s%s' "$CLEAR" "$OFF"
+	printf 'FalloutOS Shell -- "exit" kehrt zum Menü zurück.\n\n'
+	HOME=${HOME:-/root} PS1='falloutos:\w$ ' /bin/sh -i
+}
+
+open() {
+	case $sel in
+	1) screen_demo PROJECTS ;;
+	2) screen_tools ;;
+	3) screen_files ;;
+	4) screen_demo SETTINGS ;;
+	5) screen_device ;;
+	6) screen_terminal ;;
+	esac
+}
+
+# --- main loop ---------------------------------------------------------------
+
+printf '%s' "$HIDE"
+while :; do
+	draw
+	read_key
+	case $KEY in
+	UP)   sel=$((sel - 1)); [ "$sel" -lt 1 ] && sel=$COUNT ;;
+	DOWN) sel=$((sel + 1)); [ "$sel" -gt "$COUNT" ] && sel=1 ;;
+	NUM)  [ "$num" -le "$COUNT" ] && { sel=$num; printf '%s' "$HIDE"; open; } ;;
+	ENTER) printf '%s' "$HIDE"; open ;;
+	QUIT) break ;;
+	esac
+done
+cleanup
+printf 'FalloutOS Demo-UI beendet.\n'

@@ -47,6 +47,7 @@ Wichtige Ausgaben:
 out/apple-n71/falloutos-apple-n71.img       NBD-Image, nicht flashen
 out/apple-n71/m1n1-linux.bin               PongoOS-Payload
 out/apple-n71/m1n1-linux.macho             remote_boot-Payload
+out/apple-n71/monitor-stub.macho           zweite Datei für remote_boot
 out/apple-n71/boot/                        Kernel, Initramfs, DTBs, cmdline
 ```
 

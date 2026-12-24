@@ -14,6 +14,8 @@ for t in "$@"; do
 		"$REPO/core/tests/run.sh" || failed="$failed $t"
 	elif [ "$t" = tools ]; then
 		python3 -I "$REPO/tools/sd-flasher/test_core.py" || failed="$failed $t"
+		python3 -I "$REPO/tools/iphone-tool/test_iphone.py" || failed="$failed $t"
+		python3 -I "$REPO/tools/iphone-tool/test_boot.py" || failed="$failed $t"
 	elif [ -x "$REPO/devices/$t/test.sh" ]; then
 		"$REPO/devices/$t/test.sh" || failed="$failed $t"
 	else

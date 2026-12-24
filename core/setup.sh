@@ -33,8 +33,11 @@ rc-update add falloutos-device boot >/dev/null
 
 echo falloutos > /etc/hostname
 
-# Reproducible: the "last password change" field would be today's date.
+# Reproducible: the "last password change" field would be today's date, also
+# in the backup copy that the account tools leave behind.
 if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
 	days=$((SOURCE_DATE_EPOCH / 86400))
-	sed -i -E "s/^([^:]*:[^:]*):[0-9]*:/\\1:$days:/" /etc/shadow
+	for f in /etc/shadow /etc/shadow-; do
+		[ ! -f "$f" ] || sed -i -E "s/^([^:]*:[^:]*):[0-9]*:/\\1:$days:/" "$f"
+	done
 fi

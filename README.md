@@ -78,6 +78,7 @@ images to internal storage.
 | `devices/apple-n51/` | iPhone 5s (N51/N53): 4K Apple kernel, DTBs, NBD layout, netboot profile and tests |
 | `scripts/` | device-independent tools: build/test entry points, rootless pmOS image builder, package lock, boot image, cpio and m1n1 payload writers |
 | `tools/sd-flasher/` | graphical SD card writer (GTK 3, udisks2) |
+| `tools/iphone-tool/` | graphical iPhone starter (GTK 3): boots FalloutOS on an iPhone 6s over the cable; offline-tested, not yet on hardware ([docs/iphone-tool.md](docs/iphone-tool.md)) |
 | `docs/` | architecture, per-device documentation (German) |
 | `sources.lock` | pinned inputs shared by all devices |
 
@@ -159,6 +160,7 @@ nicht in den internen Speicher flashen.
 | `devices/apple-n51/` | iPhone 5s (N51/N53): 4K-Apple-Kernel, DTBs, NBD-Layout, Netboot-Profil und Tests |
 | `scripts/` | gerätunabhängige Werkzeuge: Build-/Test-Einstieg, pmOS-Image-Builder ohne Root, Paket-Lock, Boot-Image-, cpio- und m1n1-Payload-Writer |
 | `tools/sd-flasher/` | grafisches Werkzeug zum Beschreiben der SD-Karte (GTK 3, udisks2) |
+| `tools/iphone-tool/` | grafischer iPhone-Starter (GTK 3): startet FalloutOS über das Kabel auf einem iPhone 6s; offline getestet, noch nicht auf Hardware ([docs/iphone-tool.md](docs/iphone-tool.md)) |
 | `docs/` | Architektur, Dokumentation je Gerät |
 | `sources.lock` | gemeinsame gepinnte Eingaben |
 

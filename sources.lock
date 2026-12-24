@@ -37,3 +37,27 @@ QEMU_VERSION="11.1.3"
 QEMU_URL="https://download.qemu.org/qemu-${QEMU_VERSION}.tar.xz"
 QEMU_SHA256="5a8289c7940dc77d3873c81a6c29ba3afe1446fc9d36e77fa1658cdbecb84b22"
 QEMU_SIGNER_FPR="CEACC9E15534EBABB82D3FA03353C9CEF108B584"
+
+# --- Host tools for booting Apple devices (scripts/fetch-apple-tools.sh) ------
+# remote_boot: signature files (im4m) and boot order of the iBoot method; its
+# git submodules are pinned here because the upstream URLs need an ssh login.
+REMOTE_BOOT_URL="https://github.com/HoolockLinux/remote_boot.git"
+REMOTE_BOOT_COMMIT="e254a58b7d7c68c9e34a407a0beb0aab4861a6b6"   # 2026-09-15
+GASTER_URL="https://github.com/HoolockLinux/gaster.git"
+GASTER_COMMIT="2b9d747f2367f8c0860def02ec4fd299e531c52a"
+HBOOTPATCHER_URL="https://github.com/HoolockLinux/hBootPatcher.git"
+HBOOTPATCHER_COMMIT="981d35bced1e73a18cd1921ed214c2e57020ac8a"
+PLOOSHFINDER_URL="https://github.com/HoolockLinux/plooshfinder.git"
+PLOOSHFINDER_COMMIT="c151549ddc65e34222348a2bcfdc266f9aeda3d6"
+# Release files, sha256 of the downloads of 2026-12-24 (same as published by
+# the GitHub release API). No upstream signature is checked.
+LIBPLIST_VERSION="2.9.0"
+LIBPLIST_SHA256="4319a1c0941d8f6613246d107943a153b54cc0cfc55ae40ab735a1fe253b915e"
+LIMD_GLUE_VERSION="1.3.3"
+LIMD_GLUE_SHA256="920ce01382a32695f49b23292b4979a03f0afd16c58e8755d8b7f41804acc1a9"
+LIBIRECOVERY_VERSION="1.4.0"
+LIBIRECOVERY_SHA256="ea358430fdcedc00ae7d5764b3d03737f7345c91364fb91271bc6ceeee5d9cac"
+IPSW_VERSION="3.1.763"   # remote_boot needs >= 3.1.719
+IPSW_SHA256="9276aae126aecb53bbcb30c66c893dde2f796e39e1a8d2ad4aee22b9ef8acea2"
+PALERA1N_VERSION="3.0.0-beta.5"
+PALERA1N_SHA256="6d9a127c9b489bc4aeb92df62fbf05a4d35aa0848ac46ad013e3fa2584343ad2"

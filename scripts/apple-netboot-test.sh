@@ -12,6 +12,8 @@ for f in \
 	"$OUT/m1n1-linux.bin.sha256" \
 	"$OUT/m1n1-linux.macho" \
 	"$OUT/m1n1-linux.macho.sha256" \
+	"$OUT/monitor-stub.macho" \
+	"$OUT/monitor-stub.macho.sha256" \
 	"$OUT/boot/vmlinuz" \
 	"$OUT/boot/initramfs" \
 	"$OUT/boot/cmdline.txt"; do
@@ -45,7 +47,8 @@ done
 
 (cd "$OUT" && sha256sum -c "falloutos-$DEVICE.img.sha256" \
 	&& sha256sum -c m1n1-linux.bin.sha256 \
-	&& sha256sum -c m1n1-linux.macho.sha256) || die "$DEVICE artifact hash check failed"
+	&& sha256sum -c m1n1-linux.macho.sha256 \
+	&& sha256sum -c monitor-stub.macho.sha256) || die "$DEVICE artifact hash check failed"
 
 for kind in raw macho; do
 	case $kind in

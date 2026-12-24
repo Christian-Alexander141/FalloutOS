@@ -1,0 +1,21 @@
+{
+  "comment": "Apple boot files needed by the iBoot method. They are downloaded from Apple by the user's own PC and never distributed with FalloutOS. sha256 of the files inside the IPSW, taken on 2026-12-24 and compared with the digests in its BuildManifest. Version as chosen by HoolockLinux remote_boot.",
+  "n71ap": {
+    "version": "15.1 (19B74)",
+    "url": "https://updates.cdn-apple.com/2021FallFCS/fullrestores/071-63888/FB0340BE-8EE6-4D61-BE78-B6D34A243CB2/iPhone_4.7_15.1_19B74_Restore.ipsw",
+    "files": {
+      "iBSS": ["Firmware/dfu/iBSS.n71.RELEASE.im4p", "54d014fa4403bb745f9c99ff67614515af58d80e7cbba5a2e3caac37ebb4b386"],
+      "iBEC": ["Firmware/dfu/iBEC.n71.RELEASE.im4p", "60aefde374d8837f657d1ebae2cc9cf2e526230188eef5368322c42ebea52e7a"],
+      "DeviceTree": ["Firmware/all_flash/DeviceTree.n71ap.im4p", "e63a4795cb9b36d1009cb7a0b84016e738ce819a9a941ec087df3b2481884a02"]
+    }
+  },
+  "n71map": {
+    "version": "15.1 (19B74)",
+    "url": "https://updates.cdn-apple.com/2021FallFCS/fullrestores/071-63888/FB0340BE-8EE6-4D61-BE78-B6D34A243CB2/iPhone_4.7_15.1_19B74_Restore.ipsw",
+    "files": {
+      "iBSS": ["Firmware/dfu/iBSS.n71m.RELEASE.im4p", "48e89a13039e7b8ad9fdbda604e5cd33dd817e940339ed4717af3616e74d331e"],
+      "iBEC": ["Firmware/dfu/iBEC.n71m.RELEASE.im4p", "5a3c9be49bd9c6537dbeef62259222f9a7288cdf940919cc19ad61d1d406d321"],
+      "DeviceTree": ["Firmware/all_flash/DeviceTree.n71map.im4p", "0fa7847f19e542b92a6805bf9fef7f4531556dca69111edc2c54c344c5f2114b"]
+    }
+  }
+}

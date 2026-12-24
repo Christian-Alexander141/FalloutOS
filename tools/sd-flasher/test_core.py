@@ -131,6 +131,18 @@ class Flash(unittest.TestCase):
         im = fc.read_image(self.img)
         self.assertEqual((im.size, im.expected_sha256, im.device), (self.img.stat().st_size, self.sha, "rpi3b"))
 
+    def test_newest_image_skips_netboot_images(self):
+        with tempfile.TemporaryDirectory() as d:
+            for n, (dev, build) in enumerate((("rpi3b", "pmos-sdcard"),
+                                              ("apple-n71", "pmos-apple-netboot"))):
+                (Path(d) / "devices" / dev).mkdir(parents=True)
+                (Path(d) / "devices" / dev / "device.conf").write_text(f"DEVICE_BUILD={build}\n")
+                (Path(d) / "out" / dev).mkdir(parents=True)
+                img = Path(d) / "out" / dev / f"falloutos-{dev}.img"
+                img.touch()
+                os.utime(img, (n, n))       # the iPhone image is the newer one
+            self.assertEqual(fc.newest_image(d).name, "falloutos-rpi3b.img")
+
     def test_flash_writes_verifies_ejects(self):
         ud = FakeUDisks(self.card)
         seen = []

@@ -66,6 +66,6 @@ done
 msg "$(grep -cvE '^(#|index |SOURCE_DATE_EPOCH=)' "$LOCKFILE") packages and $(grep -c '^index ' "$LOCKFILE") indexes verified against packages.lock"
 
 mkdir -p "$OUT" "$WORK/rootfs"
-export DEVICE SNAP QEMU_USER
+export DEVICE SNAP QEMU_USER EXTRA_OVERLAY
 exec unshare --map-root-user --map-auto --mount --pid --fork --mount-proc \
 	--propagation private "$REPO/scripts/pmos-image-inner.sh"

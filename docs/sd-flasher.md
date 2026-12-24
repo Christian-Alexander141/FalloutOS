@@ -5,7 +5,7 @@ auf eine SD-Karte schreibt und danach prüft. Code:
 [`tools/sd-flasher/`](../tools/sd-flasher/).
 
 ```sh
-tools/sd-flasher/falloutos-flasher                  # nimmt das neueste out/*/falloutos-*.img
+tools/sd-flasher/falloutos-flasher                  # nimmt das neueste SD-Karten-Image aus out/
 tools/sd-flasher/falloutos-flasher --image out/rpi3b/falloutos-rpi3b.img
 tools/sd-flasher/install-desktop-entry.sh           # optional: Eintrag im Startmenü
 ```
@@ -53,7 +53,7 @@ Passwortabfrage, wie bei GNOME Disks.
 
 | Test | Ergebnis |
 |---|---|
-| `tools/sd-flasher/test_core.py` (auch in `scripts/test.sh`): Laufwerksauswahl mit nachgebildeten udisks2-Daten (interne NVMe/SSD, leerer Kartenleser, Karte mit eingehängter Partition), zu klein, Systempartition, Swap, großes Laufwerk; Schreiben, Prüfen, Auswerfen gegen Dateien; falsche Prüfsumme schreibt nichts; beschädigte Karte wird erkannt; Abbrechen | 11/11 |
+| `tools/sd-flasher/test_core.py` (auch in `scripts/test.sh`): Laufwerksauswahl mit nachgebildeten udisks2-Daten (interne NVMe/SSD, leerer Kartenleser, Karte mit eingehängter Partition), zu klein, Systempartition, Swap, großes Laufwerk; Schreiben, Prüfen, Auswerfen gegen Dateien; falsche Prüfsumme schreibt nichts; beschädigte Karte wird erkannt; Abbrechen | 12/12 |
 | udisks2 dieses Rechners, nur lesend | interne NVMe (512 GB) und SSD (2 TB) erscheinen nicht; Kartenleser ohne Karte erscheinen nicht |
 | Oberfläche unsichtbar (Offscreen) mit Testdatei als Ziel: echtes Pi-Image (2 GiB) prüfen, schreiben, zurücklesen | Datei identisch mit dem Image; Bedienelemente danach im richtigen Zustand |
 | Bestätigungsdialog | normale Karte: sofort bestätigbar; 1-TB-Laufwerk: erst nach dem Häkchen |

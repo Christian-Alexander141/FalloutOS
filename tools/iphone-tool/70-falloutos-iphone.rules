@@ -1,0 +1,4 @@
+# FalloutOS iPhone tool: the user at the screen may talk to an iPhone in
+# recovery mode (1280-1283), DFU mode (1227) and PongoOS (4141) without root.
+# Installed by tools/iphone-tool/install-host.sh.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1227|128[0-3]|4141", TAG+="uaccess"

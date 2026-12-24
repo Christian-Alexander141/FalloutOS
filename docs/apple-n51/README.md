@@ -47,6 +47,7 @@ Wichtige Ausgaben:
 out/apple-n51/falloutos-apple-n51.img       NBD-Image, nicht flashen
 out/apple-n51/m1n1-linux.bin               PongoOS-Payload
 out/apple-n51/m1n1-linux.macho             remote_boot-Payload
+out/apple-n51/monitor-stub.macho           zweite Datei für remote_boot
 out/apple-n51/boot/                        Kernel, Initramfs, DTBs, cmdline
 ```
 

@@ -100,6 +100,15 @@ EOF
 	echo "FALLOUTOS_SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
 } > "$R/usr/share/falloutos/build-info"
 
+# Optional extra overlay, e.g. a demo fallout-ui for a hardware test. Unset in
+# a normal build, so the default image stays bit-reproducible. A build that
+# uses it is deliberately not identical to the standard image.
+if [ -n "${EXTRA_OVERLAY:-}" ]; then
+	[ -d "$EXTRA_OVERLAY" ] || die "EXTRA_OVERLAY is not a directory: $EXTRA_OVERLAY"
+	msg "extra overlay: $EXTRA_OVERLAY"
+	cp -a "$EXTRA_OVERLAY/." "$R/"
+fi
+
 # --- 6. setup ------------------------------------------------------------------------------
 cp "$REPO/core/setup.sh" "$R/tmp/falloutos-core-setup.sh"
 in_root /bin/sh /tmp/falloutos-core-setup.sh
@@ -212,8 +221,11 @@ if [ "$DEVICE_BUILD" = pmos-apple-netboot ]; then
 			--initramfs "$OUT/boot/initramfs" --cmdline "$OUT/boot/cmdline.txt" \
 			"$@" --output "$payload"
 	done
-	(cd "$OUT" && sha256sum m1n1-linux.bin > m1n1-linux.bin.sha256 && \
-		sha256sum m1n1-linux.macho > m1n1-linux.macho.sha256)
+	# second file of the iBoot method (remote_boot), see docs/iphone-tool.md
+	cp "$R/usr/share/m1n1/idevice-monitor-stub.macho" "$OUT/monitor-stub.macho"
+	(cd "$OUT" && for f in m1n1-linux.bin m1n1-linux.macho monitor-stub.macho; do
+		sha256sum "$f" > "$f.sha256"
+	done)
 else
 	# QEMU loads the Pi kernel, DTB and initramfs itself.
 	for f in falloutos-Image initramfs cmdline.txt config.txt usercfg.txt bcm2837-rpi-3-b.dtb; do

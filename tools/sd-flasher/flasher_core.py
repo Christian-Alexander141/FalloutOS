@@ -85,8 +85,18 @@ def read_image(path):
     return Image(path, size, expected, m.group(1) if m else "")
 
 
+def is_sd_image(repo, img):
+    """The iPhone netboot images are no SD card images (devices/*/device.conf)."""
+    try:
+        conf = (Path(repo) / "devices" / img.parent.name / "device.conf").read_text()
+    except OSError:
+        return False
+    return re.search(r"^DEVICE_BUILD=pmos-sdcard\s*$", conf, re.M) is not None
+
+
 def newest_image(repo):
-    imgs = sorted(Path(repo).glob("out/*/falloutos-*.img"), key=lambda p: p.stat().st_mtime)
+    imgs = sorted((p for p in Path(repo).glob("out/*/falloutos-*.img") if is_sd_image(repo, p)),
+                  key=lambda p: p.stat().st_mtime)
     return imgs[-1] if imgs else None
 
 

@@ -1,0 +1,542 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""FalloutOS iPhone-Starter: FalloutOS über das Lightning-Kabel starten.
+
+    tools/iphone-tool/falloutos-iphone
+    tools/iphone-tool/falloutos-iphone --simulate     ohne iPhone ausprobieren
+
+Läuft als normaler Benutzer. Auf das iPhone wird nichts geschrieben: Alles
+wird in seinen Arbeitsspeicher geladen, das System liegt auf dem PC.
+"""
+
+import argparse
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import iphone_core as ic  # noqa: E402  (also adds sd-flasher to the path)
+import boot  # noqa: E402
+
+import gi  # noqa: E402
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+
+RULE = Path("/etc/udev/rules.d/70-falloutos-iphone.rules")
+
+# Colours of the main menu design (docs/frontend)
+CSS = b"""
+.fos, .fos * { font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; }
+.fos { background: #030a05; color: #8fff8f; }
+.fos label { color: #8fff8f; }
+.fos .title { font-size: 26px; font-weight: bold; letter-spacing: 2px; }
+.fos .dim { color: #5fae62; }
+.fos .bar { border-top: 2px solid #8fff8f; border-bottom: 2px solid #8fff8f; padding: 6px 4px; }
+.fos .panel { background: #07170b; border: 2px solid #3f7f45; border-radius: 4px; padding: 14px; }
+.fos .headline { font-size: 17px; font-weight: bold; }
+.fos .count { font-size: 44px; font-weight: bold; }
+.fos .step-active { font-weight: bold; }
+.fos .step-open { color: #3f7f45; }
+.fos .hint { color: #ffd75f; }
+.fos .problem, .fos .step-failed { color: #ff8f6b; }
+.fos .sim { background: #ffd75f; color: #030a05; font-weight: bold; padding: 4px; }
+.fos button { background: #07170b; color: #8fff8f; border: 2px solid #3f7f45; border-radius: 4px;
+              box-shadow: none; text-shadow: none; padding: 6px 14px; }
+.fos button label { color: inherit; }
+.fos button:hover, .fos button:focus { border-color: #8fff8f; }
+.fos button.go { background: #8fff8f; color: #030a05; border-color: #8fff8f; font-weight: bold; }
+.fos button:disabled { background: #030a05; color: #2f5f34; border-color: #1f3f24; }
+.fos progressbar trough { background: #07170b; border: 1px solid #3f7f45; min-height: 8px; }
+.fos progressbar progress { background: #8fff8f; border: none; min-height: 8px; }
+.fos textview, .fos textview text { background: #07170b; color: #5fae62; font-size: 11px; }
+"""
+
+MARK = {"open": "[ ]", "active": "[>]", "done": "[x]", "failed": "[!]"}
+
+INTRO = ("Schließe das iPhone 6s mit einem USB-A-Kabel direkt am PC an und klicke auf „Starten“.\n\n"
+         "• iOS und deine Daten auf dem iPhone bleiben unverändert.\n"
+         "• Das Kabel muss stecken bleiben, solange FalloutOS läuft.\n"
+         "• Nach jedem Ausschalten startest du FalloutOS wieder von hier.\n"
+         "• Bei schwachem Akku vorher laden.")
+DFU_TEXT = ("Der Bildschirm bleibt im DFU-Modus schwarz. Lies erst alle drei Schritte, "
+            "dann starte den Countdown:\n\n"
+            "1.  Finger auf Power (rechte Seite) und Home legen\n"
+            "2.  Beide Tasten 8 Sekunden halten\n"
+            "3.  Power loslassen, Home weitere 10 Sekunden halten")
+DFU_AGAIN = ("Nicht erkannt. Apple-Logo zu sehen? Dann Power etwas früher loslassen. "
+             "Kabel-Symbol zu sehen? Dann beide Tasten 10 Sekunden halten, bis das Display "
+             "schwarz wird, und noch einmal versuchen.")
+# The 6s device tree has no touchscreen yet, and sshd accepts no login without
+# a password or key: do not promise that the phone can be used or shut down.
+RUNNING = ("Das iPhone sollte jetzt die FalloutOS-Konsole zeigen. Eingaben sind am iPhone 6s "
+           "noch nicht möglich, weil der Kernel den Touchscreen nicht unterstützt.\n\n"
+           "• Kabel nicht abziehen, dieses Fenster offen lassen.\n"
+           "• PC nicht in den Ruhezustand schicken.\n"
+           "• Zum Beenden auf „Trennen“ klicken.")
+STOPPED = "Zurück zu iOS: " + boot.FORCE_RESTART
+
+
+class App:
+    def __init__(self, env, sim=None, interactive=True):
+        self.env, self.sim, self.interactive = env, sim, interactive
+        self.session = self.thread = None
+        self.running = False           # FalloutOS runs on the phone
+        self.result = None
+        self.countdown_id = 0
+        self.build()
+        self.idle(INTRO, "Bereit")
+        self.refresh()
+        self.refresh_id = GLib.timeout_add(1000, self.refresh)
+
+    # --- layout -----------------------------------------------------------------------
+
+    def label(self, text="", css="", wrap=False):
+        lab = Gtk.Label(label=text, xalign=0)
+        if wrap:
+            lab.set_line_wrap(True)
+            lab.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            lab.set_max_width_chars(66)
+        for c in css.split():
+            lab.get_style_context().add_class(c)
+        return lab
+
+    def button(self, text, handler, css=""):
+        b = Gtk.Button(label=text)
+        b.connect("clicked", lambda *_: handler())
+        if css:
+            b.get_style_context().add_class(css)
+        return b
+
+    def build(self):
+        prov = Gtk.CssProvider()
+        prov.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        box.set_border_width(18)
+        self.content = Gtk.EventBox()        # paints the background
+        self.content.get_style_context().add_class("fos")
+        self.content.add(box)
+
+        if self.env.simulated:
+            s = self.label("SIMULATION – es ist kein echtes iPhone beteiligt", "sim")
+            s.set_xalign(0.5)
+            box.pack_start(s, False, False, 0)
+        box.pack_start(self.label("FALLOUT OS", "title"), False, False, 0)
+        box.pack_start(self.label("iPhone-Starter", "dim"), False, False, 0)
+        bar = Gtk.Box()
+        bar.get_style_context().add_class("bar")
+        self.phone_label = self.label()
+        self.phone_state = self.label()
+        bar.pack_start(self.phone_label, True, True, 0)
+        bar.pack_end(self.phone_state, False, False, 0)
+        box.pack_start(bar, False, False, 0)
+
+        grid = Gtk.Grid(row_spacing=3, column_spacing=10)
+        self.steps = {}
+        for i, (name, text) in enumerate(boot.STEPS):
+            mark, lab = self.label(MARK["open"]), self.label(text)
+            grid.attach(mark, 0, i, 1, 1)
+            grid.attach(lab, 1, i, 1, 1)
+            self.steps[name] = (mark, lab)
+        box.pack_start(grid, False, False, 0)
+
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        panel.get_style_context().add_class("panel")
+        self.headline = self.label("", "headline", wrap=True)
+        self.count = self.label("", "count")
+        self.text = self.label("", wrap=True)
+        self.hint = self.label("", "hint", wrap=True)
+        self.dfu_button = self.button("Countdown starten", self.on_countdown, "go")
+        self.dfu_button.set_halign(Gtk.Align.START)
+        for w in (self.headline, self.count, self.text, self.hint, self.dfu_button):
+            panel.pack_start(w, False, False, 0)
+        for w in (self.count, self.hint, self.dfu_button):
+            w.set_no_show_all(True)
+        self.progress = Gtk.ProgressBar()
+        self.progress.set_no_show_all(True)
+        panel.pack_end(self.progress, False, False, 0)
+        box.pack_start(panel, True, True, 0)
+
+        self.log = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
+        self.log.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_size_request(-1, 170)
+        scroll.add(self.log)
+        exp = Gtk.Expander(label="Technisches Protokoll")
+        logbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        logbox.pack_start(scroll, True, True, 0)
+        copy = self.button("Protokoll kopieren", self.on_copy)
+        copy.set_halign(Gtk.Align.START)
+        logbox.pack_start(copy, False, False, 0)
+        exp.add(logbox)
+        box.pack_start(exp, False, False, 0)
+
+        row = Gtk.Box(spacing=8)
+        self.reset_button = self.button("Zurücksetzen …", self.on_reset)
+        self.reset_button.set_tooltip_text("Legt das iPhone-System auf dem PC neu an")
+        self.access_button = self.button("Zugriff einrichten …", self.on_access)
+        self.access_button.set_tooltip_text("Einmalig: erlaubt diesem PC den Zugriff auf das iPhone")
+        self.stop_button = self.button("Abbrechen", self.on_stop)
+        self.start_button = self.button("Starten", self.on_start, "go")
+        row.pack_start(self.reset_button, False, False, 0)
+        row.pack_start(self.access_button, False, False, 0)
+        row.pack_end(self.start_button, False, False, 0)
+        row.pack_end(self.stop_button, False, False, 0)
+        box.pack_start(row, False, False, 0)
+
+    def css(self, widget, cls):
+        ctx = widget.get_style_context()
+        for c in ("step-open", "step-active", "step-failed", "problem", "hint"):
+            ctx.remove_class(c)
+        if cls:
+            ctx.add_class(cls)
+
+    # --- display ------------------------------------------------------------------------
+
+    def set_step(self, name, state):
+        mark, lab = self.steps[name]
+        mark.set_text(MARK[state])
+        for w in (mark, lab):
+            self.css(w, "" if state == "done" else f"step-{state}")
+
+    def set_hint(self, text):
+        self.hint.set_text(text)
+        self.hint.set_visible(bool(text))
+
+    def show(self, headline, text="", css=""):
+        self.headline.set_text(headline)
+        self.css(self.headline, css)
+        self.text.set_text(text)
+
+    def idle(self, text, headline, css=""):
+        """No session: everything can be clicked."""
+        self.stop_countdown()
+        self.show(headline, text, css)
+        self.set_hint("")
+        self.dfu_button.hide()
+        self.progress.hide()
+        self.start_button.set_sensitive(True)
+        self.stop_button.set_label("Abbrechen")
+        self.stop_button.set_sensitive(False)
+        self.reset_button.set_sensitive(True)
+        need = not self.env.simulated and not self.rule_installed()
+        self.access_button.set_visible(need)
+        self.access_button.set_no_show_all(not need)
+        self.access_button.set_sensitive(True)
+
+    @staticmethod
+    def rule_installed():
+        try:
+            return RULE.read_bytes() == (HERE / RULE.name).read_bytes()
+        except OSError:
+            return False
+
+    def refresh(self):
+        phones = self.env.phones()
+        if not phones:
+            self.phone_label.set_text("GERÄT: keines")
+            self.phone_state.set_text("○ GETRENNT")
+        else:
+            p = phones[0]
+            name = p.name if p.known else ("iPhone mit FalloutOS" if p.mode == ic.LINUX else "Apple-Gerät")
+            state = {ic.NORMAL: "ANGESCHLOSSEN", ic.RECOVERY: "WIEDERHERSTELLUNG", ic.DFU: "DFU",
+                     ic.PONGO: "PONGO", ic.LINUX: "ONLINE"}[p.mode]
+            self.phone_label.set_text(f"GERÄT: {name}")
+            self.phone_state.set_text(f"● {state}")
+        if self.progress.get_visible():
+            self.progress.pulse()
+        return True
+
+    def add_log(self, line):
+        buf = self.log.get_buffer()
+        buf.insert(buf.get_end_iter(), time.strftime("%H:%M:%S ") + line + "\n")
+        self.log.scroll_to_iter(buf.get_end_iter(), 0, False, 0, 0)
+
+    def window(self):
+        top = self.content.get_toplevel()
+        return top if isinstance(top, Gtk.Window) else None
+
+    def ask(self, question, details, yes):
+        if not self.interactive:
+            return True
+        dlg = Gtk.MessageDialog(transient_for=self.window(), modal=True, text=question,
+                                message_type=Gtk.MessageType.WARNING, buttons=Gtk.ButtonsType.NONE)
+        dlg.format_secondary_text(details)
+        dlg.add_button("Abbrechen", Gtk.ResponseType.CANCEL)
+        dlg.add_button(yes, Gtk.ResponseType.OK).get_style_context().add_class("destructive-action")
+        dlg.set_default_response(Gtk.ResponseType.CANCEL)
+        resp = dlg.run()
+        dlg.destroy()
+        return resp == Gtk.ResponseType.OK
+
+    # --- DFU countdown ----------------------------------------------------------------------
+
+    def on_countdown(self):
+        self.stop_countdown()
+        self.dfu_button.hide()
+        self.set_hint("")
+        self.count.show()
+        self.phase, self.left = 0, boot.DFU_PHASES[0][0]
+        self.show_phase()
+        self.countdown_id = GLib.timeout_add(int(1000 / self.env.speed), self.tick)
+
+    def show_phase(self):
+        _, headline, text = boot.DFU_PHASES[self.phase]
+        self.show(headline, text)
+        self.count.set_text(str(self.left))
+
+    def tick(self):
+        self.left -= 1
+        if self.left <= 0:
+            self.phase += 1
+            if self.sim and self.phase == 2:
+                self.sim.dfu()
+            if self.phase == len(boot.DFU_PHASES):
+                self.countdown_id = 0
+                self.count.hide()
+                self.show("DFU-Modus", DFU_TEXT)
+                self.set_hint(DFU_AGAIN)
+                self.dfu_button.show()
+                return False
+            self.left = boot.DFU_PHASES[self.phase][0]
+        self.show_phase()
+        return True
+
+    def stop_countdown(self):
+        if self.countdown_id:
+            GLib.source_remove(self.countdown_id)
+            self.countdown_id = 0
+        self.count.hide()
+
+    # --- session ------------------------------------------------------------------------------
+
+    def on_start(self):
+        for name in self.steps:
+            self.set_step(name, "open")
+        self.result = None
+        self.running = False
+        self.log.get_buffer().set_text("")
+        for b in (self.start_button, self.reset_button, self.access_button):
+            b.set_sensitive(False)
+        self.stop_button.set_sensitive(True)
+        self.set_hint("")
+        self.session = boot.BootSession(self.env, lambda *e: GLib.idle_add(self.on_event, *e))
+        self.thread = threading.Thread(target=self.session.run, daemon=True)
+        self.thread.start()
+
+    def on_event(self, kind, *args):
+        if kind == "step":
+            name, state = args
+            self.set_step(name, state)
+            if state == "active":
+                self.stop_countdown()
+                self.dfu_button.set_visible(name == "dfu")
+                self.progress.set_visible(name != "dfu")
+        elif kind == "message":
+            if self.dfu_button.get_visible():
+                self.show("DFU-Modus", DFU_TEXT)
+            else:
+                self.show(args[0])
+        elif kind == "hint":
+            if not self.countdown_id:
+                self.set_hint(args[0])
+        elif kind == "log":
+            self.add_log(args[0])
+        elif kind == "running":
+            self.running = True
+            self.stop_button.set_label("Trennen")
+            self.progress.hide()
+            self.show("FalloutOS läuft auf dem iPhone", RUNNING)
+        else:
+            self.finish(kind, *args)
+        return False
+
+    def finish(self, kind, text="", code=""):
+        self.result = (kind, text, code)
+        was_running, self.running = self.running, False
+        if kind == "ended":
+            self.idle(text, "Verbindung beendet")
+        elif kind == "cancelled":
+            if was_running:
+                self.idle(STOPPED, "Getrennt")
+            else:
+                self.idle(INTRO, "Abgebrochen")
+        else:
+            self.idle(text, "Das hat nicht geklappt", "problem")
+            if code == "access":          # rule present but not effective: offer it again
+                self.access_button.show()
+
+    def on_stop(self):
+        if self.running and not self.ask(
+                "FalloutOS auf dem iPhone beenden?", "Das iPhone bleibt danach stehen. "
+                + boot.FORCE_RESTART + " Danach läuft wieder iOS.", "Trennen"):
+            return
+        if self.session:
+            self.session.cancel()
+        self.stop_button.set_sensitive(False)
+
+    def on_close(self):
+        """Returns True if the window may close."""
+        if self.running:
+            self.on_stop()
+            if self.stop_button.get_sensitive():
+                return False
+        elif self.session:
+            self.session.cancel()
+        if self.thread:
+            self.thread.join(15)           # lets the server write its last data
+        return True
+
+    # --- other buttons ----------------------------------------------------------------------------
+
+    def on_reset(self):
+        # only one device can be started so far
+        device = boot.IBOOT_DEVICES[0]
+        if not self.env.image(device).is_file():
+            self.idle(f"Es gibt noch kein Image. Baue es mit: scripts/build.sh {device}",
+                      "Image fehlt", "problem")
+            return
+        if self.env.system_copy(device).path.exists() and not self.ask(
+                "iPhone-System neu anlegen?", "Alles, was du in FalloutOS auf dem iPhone 6s gespeichert "
+                "oder geändert hast, wird gelöscht. iOS ist nicht betroffen.", "Löschen und neu anlegen"):
+            return
+        for b in (self.start_button, self.reset_button, self.access_button):
+            b.set_sensitive(False)
+        self.show("Das System wird neu angelegt …")
+        self.progress.show()
+
+        def work():
+            try:
+                self.env.system_copy(device).create()
+                GLib.idle_add(self.idle, "Du kannst FalloutOS jetzt starten.", "System neu angelegt")
+            except Exception as e:  # noqa: BLE001
+                GLib.idle_add(self.idle, str(e), "Das hat nicht geklappt", "problem")
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_access(self):
+        for b in (self.start_button, self.reset_button, self.access_button):
+            b.set_sensitive(False)
+        self.show("Zugriff wird eingerichtet …", "Der Desktop fragt nach deinem Passwort.")
+
+        def work():
+            try:
+                r = subprocess.run(["pkexec", str(HERE / "install-host.sh")], capture_output=True, text=True)
+                err = "" if r.returncode == 0 else (
+                    "Die Passwortabfrage wurde abgebrochen." if r.returncode in (126, 127) else r.stderr.strip())
+            except OSError as e:
+                err = str(e)
+            GLib.idle_add(self.idle, err or "Du kannst FalloutOS jetzt starten.",
+                          "Das hat nicht geklappt" if err else "Zugriff eingerichtet", "problem" if err else "")
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_copy(self):
+        buf = self.log.get_buffer()
+        text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+        Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(text, -1)
+
+
+def run_gui(env, sim):
+    win = Gtk.Window(title="FalloutOS iPhone-Starter" + (" – Simulation" if sim else ""))
+    win.set_default_size(640, -1)
+    win.set_icon_name("phone")
+    app = App(env, sim)
+    win.add(app.content)
+
+    def on_delete(*_):
+        if app.on_close():
+            Gtk.main_quit()
+            return False
+        return True
+    win.connect("delete-event", on_delete)
+    win.show_all()
+    if sim:
+        sim.normal()
+    Gtk.main()
+
+
+def run_selftest(png, fault):
+    """Offscreen: click through a simulated start and take screenshots."""
+    from simphone import SimPhone
+    sim = SimPhone(speed=20.0, fault=fault)
+    off = Gtk.OffscreenWindow()
+    off.set_default_size(640, -1)
+    app = App(sim.env, sim, interactive=False)
+    off.add(app.content)
+    off.show_all()
+
+    def spin(test, seconds=30):
+        end = time.monotonic() + seconds
+        while not test():
+            if time.monotonic() > end:
+                raise SystemExit(f"selftest: timeout, {app.headline.get_text()!r}")
+            Gtk.main_iteration_do(False)
+            time.sleep(0.002)
+
+    def shot(name):
+        end = time.monotonic() + 0.4         # let GTK finish its layout
+        spin(lambda: time.monotonic() > end)
+        off.get_pixbuf().savev(png.replace(".png", f"-{name}.png"), "png", [], [])
+
+    try:
+        sim.normal()
+        app.refresh()
+        shot("1-start")
+        app.start_button.clicked()
+        spin(app.dfu_button.get_visible)
+        app.refresh()
+        shot("2-dfu")
+        app.dfu_button.clicked()
+        spin(lambda: app.countdown_id and app.phase == 1)
+        shot("3-countdown")
+        if not fault:
+            spin(lambda: app.running)
+            app.refresh()
+            shot("4-running")
+            assert not app.start_button.get_sensitive() and app.stop_button.get_sensitive()
+            sim.power_off()
+        elif fault == "stop":                 # no fault of the phone: the user disconnects
+            spin(lambda: app.running)
+            app.stop_button.clicked()
+        spin(lambda: app.result)
+        app.refresh()
+        shot("5-end")
+        want = {"": "ended", "stop": "cancelled"}.get(fault, "failed")
+        ui = (app.start_button.get_sensitive(), app.stop_button.get_sensitive(), app.running)
+        print("selftest:", app.result, ui)
+        return 0 if app.result[0] == want and ui == (True, False, False) else 1
+    finally:
+        app.session.cancel()
+        app.thread.join(10)
+        sim.close()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--simulate", action="store_true", help="mit einem simulierten iPhone ausprobieren")
+    ap.add_argument("--selftest", metavar="PNG", help=argparse.SUPPRESS)
+    ap.add_argument("--fault", default="", help=argparse.SUPPRESS)
+    args = ap.parse_args()
+    if args.selftest:
+        return run_selftest(args.selftest, args.fault)
+    sim = None
+    if args.simulate:
+        from simphone import SimPhone
+        sim = SimPhone(speed=1.5, fault=args.fault)
+    try:
+        run_gui(sim.env if sim else boot.Env(), sim)
+    finally:
+        if sim:
+            sim.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
